@@ -43,7 +43,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               marginLeft: 4,
             }}
           >
-            v2.3.0
+            v2.4.0
           </span>
         </div>
 

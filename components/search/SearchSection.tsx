@@ -130,7 +130,7 @@ export const SearchSection: React.FC<SearchSectionProps> = ({
                   padding: "1px 6px",
                 }}
               >
-                v2.3.0
+                v2.4.0
               </span>
             </div>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>

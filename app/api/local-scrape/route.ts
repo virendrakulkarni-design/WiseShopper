@@ -55,6 +55,13 @@ async function scrapeSingleTab(
   const page = await context.newPage();
   try {
     await page.goto(target.searchUrl, { waitUntil: "domcontentloaded", timeout: 15000 });
+    if (target.id === "blinkit") {
+      const detectBtn = page.getByText("Detect my location", { exact: false }).first();
+      if (await detectBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
+        await detectBtn.click().catch(() => {});
+        await page.waitForTimeout(1800);
+      }
+    }
     await page
       .waitForFunction(() => /₹\s*[1-9]\d*/.test(document.body?.innerText || ""), { timeout: 7500 })
       .catch(() => {});
@@ -135,7 +142,7 @@ async function scrapeSingleTab(
         const hits = tokens.filter((t) => {
           const escaped = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
           const re = /^\d+$/.test(t)
-            ? new RegExp(`\\b${escaped}(?:g|gm|kg|ml|l|mg)?\\b`, "i")
+            ? new RegExp(`\\b${escaped}(?:\\s*(?:g|gm|gram|grams|kg|ml|l|mg))?\\b`, "i")
             : new RegExp(`\\b${escaped}\\b`, "i");
           return re.test(txt);
         }).length;
@@ -153,38 +160,34 @@ async function scrapeSingleTab(
         return { status: "not_found" as const, reason: "No exact matching product card rendered" };
       }
 
-      const cardText = bestCard.innerText || "";
+      const cardText = (bestCard.innerText || "").replace(/₹\s*[\d,.]+\s*\n+\s*OFF\b/gi, "");
       const lines = cardText
         .split(/\n+/)
         .map((l) => l.trim())
         .filter(Boolean);
 
-      // Extract selling price & MRP cleanly (skip unit prices, savings/off lines, delivery fees, cashback)
-      let sellingPrice = 0;
-      let mrpPrice = 0;
-      for (const line of lines) {
+      // Extract all valid product prices cleanly (skip unit prices, savings/off lines, delivery fees, cashback)
+      const validPrices: number[] = [];
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const nextLine = lines[i + 1] || "";
         if (/delivery|shipping|free above|min order|cashback|\boff\b|^\s*save\b/i.test(line)) continue;
-        // Strip unit price segments like "(₹45/100 g)" or "₹45 / 100g"
+        if (/^\s*off\b/i.test(nextLine)) continue;
+        // Strip unit price segments like "(₹45/100 g)" or "₹0.63 / 1 g"
         const cleanedLine = line.replace(/\(?\s*₹\s*[\d,]+(?:\.\d+)?\s*\/\s*[^)\n]+/gi, "");
         const matches = [...cleanedLine.matchAll(/₹\s*([\d,]+(?:\.\d{1,2})?)/g)];
         for (const m of matches) {
           const num = Math.round(parseFloat(m[1].replace(/,/g, "")));
-          if (num <= 0 || num >= 200000) continue;
-          if (/m\.?r\.?p\.?/i.test(cleanedLine)) {
-            if (num > mrpPrice) mrpPrice = num;
-          } else if (sellingPrice === 0) {
-            sellingPrice = num;
-          } else if (num > sellingPrice && mrpPrice === 0) {
-            mrpPrice = num;
-          }
+          if (num > 0 && num < 200000) validPrices.push(num);
         }
       }
 
-      if (sellingPrice === 0) {
+      if (validPrices.length === 0) {
         return { status: "not_found" as const, reason: "No valid ₹ selling price found" };
       }
 
-      const mrp = mrpPrice > sellingPrice ? mrpPrice : sellingPrice;
+      const sellingPrice = Math.min(...validPrices);
+      const mrp = Math.max(...validPrices);
 
       // Pick first descriptive line as title
       const titleLine =

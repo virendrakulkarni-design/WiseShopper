@@ -109,36 +109,34 @@ export function buildSearchUrl(platform: Platform, query: string): string {
 export function detectProductForm(query: string): { form: string; warning?: string } {
   const lq = query.toLowerCase();
 
-  const formMap: Array<{ keywords: string[]; form: string }> = [
-    { keywords: ["tablet", "tab", "mg", "strip", "650", "500", "250", "100mg"], form: "Tablet" },
-    { keywords: ["capsule", "cap", "softgel", "softcap"], form: "Capsule" },
-    { keywords: ["syrup", "suspension", "liquid", "drops", "solution"], form: "Syrup/Liquid" },
-    { keywords: ["pain relief oil", "pain oil", "massage oil", "hair oil", "coconut oil", "mustard oil",
-                  "til oil", "sesame", "castor oil", "almond oil"], form: "Oil" },
-    { keywords: ["cream", "lotion", "moisturiser", "moisturizer", "ointment"], form: "Cream/Lotion" },
-    { keywords: ["gel", "serum", "face gel"], form: "Gel" },
-    { keywords: ["spray", "nasal spray", "inhaler"], form: "Spray" },
-    { keywords: ["powder", "dust", "talc", "protein powder", "whey"], form: "Powder" },
-    { keywords: ["soap", "bar", "body wash"], form: "Soap/Wash" },
-    { keywords: ["shampoo", "conditioner", "hair wash"], form: "Shampoo" },
-    { keywords: ["injection", "vial", "ampule"], form: "Injection" },
-    { keywords: ["patch", "bandage", "plaster"], form: "Patch/Bandage" },
-    { keywords: ["rice", "atta", "flour", "dal", "grain", "cereal"], form: "Food/Grain" },
-    { keywords: ["oil"], form: "Oil" }, // generic oil — trigger warning
-  ];
+  // Check grocery / dairy / food forms first so "500gm" never triggers Tablet
+  if (/\b(butter|ghee|cheese|paneer|milk|curd|dahi)\b/.test(lq)) return { form: "Dairy" };
+  if (/\b(tea|chai|coffee)\b/.test(lq)) return { form: "Beverage" };
+  if (/\b(biscuit|cookies|wafer|chips|chiwda|namkeen|bhakarwadi|kachori|noodles|maggi|oats|makhana|peanut|kaju)\b/.test(lq)) return { form: "Snacks/Food" };
+  if (/\b(masala|hing|jeera|turmeric|chilli|elaichi|cardamom|powder|salt|sugar|jaggery)\b/.test(lq)) return { form: "Staple/Spice" };
+  if (/\b(rice|atta|flour|dal|chana|moong|toor|urad|masoor|matki|rajma|poha|rava|besan|sabudana|daliya|wheat)\b/.test(lq)) return { form: "Food/Grain" };
 
-  for (const { keywords, form } of formMap) {
-    if (keywords.some((k) => lq.includes(k))) {
-      // Add warning for commonly confused oil types
-      if (form === "Oil" && !["hair", "coconut", "mustard", "castor", "almond", "sesame", "til",
-          "pain relief", "massage", "cooking", "edible"].some((w) => lq.includes(w))) {
-        return {
-          form,
+  if (/\b(tablet|tablets|tab|tabs|strip|dolo\s*650|crocin\s*650)\b|\b\d+\s*mg\b/.test(lq)) {
+    return { form: "Tablet" };
+  }
+  if (/\b(capsule|capsules|cap|softgel|softcap)\b/.test(lq)) return { form: "Capsule" };
+  if (/\b(syrup|suspension|liquid|drops|solution)\b/.test(lq)) return { form: "Syrup/Liquid" };
+  if (/\b(cream|lotion|moisturiser|moisturizer|ointment)\b/.test(lq)) return { form: "Cream/Lotion" };
+  if (/\b(gel|serum|face gel)\b/.test(lq)) return { form: "Gel" };
+  if (/\b(spray|nasal spray|inhaler)\b/.test(lq)) return { form: "Spray" };
+  if (/\b(soap|bar|body wash|handwash)\b/.test(lq)) return { form: "Soap/Wash" };
+  if (/\b(shampoo|conditioner|hair wash)\b/.test(lq)) return { form: "Shampoo" };
+  if (/\b(injection|vial|ampule)\b/.test(lq)) return { form: "Injection" };
+  if (/\b(patch|bandage|plaster)\b/.test(lq)) return { form: "Patch/Bandage" };
+  if (/\b(powder|dust|talc|protein powder|whey)\b/.test(lq)) return { form: "Powder" };
+  if (/\boil\b/.test(lq)) {
+    const isSpecific = ["hair", "coconut", "mustard", "castor", "almond", "sesame", "til", "pain relief", "massage", "cooking", "edible", "sunflower", "groundnut", "rice bran", "palmolein", "active", "gold", "pooja"].some((w) => lq.includes(w));
+    return isSpecific
+      ? { form: "Oil" }
+      : {
+          form: "Oil",
           warning: "⚠️ 'Oil' can mean cooking oil, hair oil, pain relief oil, or essential oil. Verify product image before buying!",
         };
-      }
-      return { form };
-    }
   }
   return { form: "Item" };
 }

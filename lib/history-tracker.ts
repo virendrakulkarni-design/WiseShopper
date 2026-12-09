@@ -182,26 +182,53 @@ export function getSavedDMartItems(limit = 16): PurchaseRecord[] {
     .map((entry) => entry.rec);
 }
 
+const VARIANT_MODIFIERS = [
+  "unsalted", "salted", "sugar free", "diet", "zero", "decaf",
+  "brown", "chocolate", "vanilla", "green", "black", "red", "yellow", "white",
+  "chilti", "unpolished", "active", "gold", "lite", "cr", "plus", "forte", "sr",
+  "lemon", "jasmine", "aqua", "orange", "mango", "masala", "peppy", "veggie", "classic"
+];
+
+function hasVariantConflict(queryLower: string, recordLower: string): boolean {
+  for (const mod of VARIANT_MODIFIERS) {
+    const re = new RegExp("\\b" + mod + "\\b", "i");
+    const inQuery = re.test(queryLower);
+    const inRecord = re.test(recordLower);
+    if (inQuery !== inRecord) {
+      // Allow "classic" or "regular" if query didn't specify any modifier,
+      // but strict conflict for dietary/form modifiers like unsalted, sugar free, chocolate, vanilla, cr, plus, etc.
+      if (["unsalted", "salted", "sugar free", "diet", "zero", "decaf", "chocolate", "vanilla", "cr", "plus", "forte", "sr", "green", "brown", "active", "gold", "lite"].includes(mod)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function wasItemPurchasedBefore(itemName: string): PurchaseRecord | null {
   const history = loadHistory();
   const lq = itemName.toLowerCase().trim();
   if (!lq) return null;
 
-  // 1. Direct substring match (prefer most recent)
+  // 1. Direct substring match (prefer most recent, respecting variant modifiers)
   const directMatches = history.filter((r) => {
     const ri = (r.item || "").toLowerCase().trim();
+    if (hasVariantConflict(lq, ri)) return false;
     return ri.includes(lq) || lq.includes(ri);
   });
   if (directMatches.length > 0) {
     return directMatches.sort((a, b) => b.date.localeCompare(a.date))[0];
   }
 
-  // 2. Token overlap match (e.g. "Tata Salt" or "Saffola Active Oil" matches "Saffola Active Oil 846 G")
-  const queryTokens = lq
-    .replace(/[^a-z0-9\s]/g, " ")
-    .split(/\s+/)
-    .filter((t) => t.length > 2 && !["pack", "box", "pcs", "bottle", "pouch"].includes(t));
+  // 2. Token overlap match (e.g. "Tata Salt" matches "Tata Salt 1 Kg", but "Amul Butter 500gm" won't match "Amul Unsalted Butter 500Gm")
+  const normTokens = (str: string) =>
+    str
+      .replace(/(\d+)(gm|g|kg|ml|l|ltr)\b/gi, "$1 $2")
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter((t) => t.length > 1 && !["pack", "box", "pcs", "bottle", "pouch", "gm", "kg", "ml"].includes(t));
 
+  const queryTokens = normTokens(lq);
   if (queryTokens.length === 0) return null;
 
   let bestMatch: PurchaseRecord | null = null;
@@ -209,9 +236,10 @@ export function wasItemPurchasedBefore(itemName: string): PurchaseRecord | null 
 
   for (const r of history) {
     const ri = (r.item || "").toLowerCase();
-    const matched = queryTokens.filter((t) => ri.includes(t)).length;
+    if (hasVariantConflict(lq, ri)) continue;
+    const matched = queryTokens.filter((t) => new RegExp("\\b" + t + "\\b", "i").test(ri)).length;
     const ratio = matched / queryTokens.length;
-    if (matched >= 2 && ratio >= 0.6 && (ratio > bestScore || (ratio === bestScore && bestMatch && r.date > bestMatch.date))) {
+    if (matched >= 2 && ratio >= 0.65 && (ratio > bestScore || (ratio === bestScore && bestMatch && r.date > bestMatch.date))) {
       bestScore = ratio;
       bestMatch = r;
     }

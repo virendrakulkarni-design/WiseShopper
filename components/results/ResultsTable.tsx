@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import { SearchResult, SortCriteria, SortField, multiSort } from "@/lib/search-engine";
 import { ShoppingItem } from "../search/SearchSection";
 import { findGenericSubstitute, GenericSubstitute } from "@/lib/medicine-substitutes";
@@ -61,21 +61,32 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
   const [hoveredCard, setHoveredCard] = useState<{ result: SearchResult; x: number; y: number } | null>(null);
   const [quickDetailResult, setQuickDetailResult] = useState<SearchResult | null>(null);
 
-  const handleMouseEnter = (e: React.MouseEvent, r: SearchResult) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const isRightNearEdge = rect.right + 380 > (typeof window !== "undefined" ? window.innerWidth : 1200);
-    const xPos = isRightNearEdge ? Math.max(16, rect.left - 370) : rect.right + 14;
-    const yPos = Math.max(20, Math.min(rect.top - 20, typeof window !== "undefined" ? window.innerHeight - 440 : 400));
+  const hoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    setHoveredCard({
-      result: r,
-      x: xPos,
-      y: yPos,
-    });
+  const clearHoverTimer = () => {
+    if (hoverTimeoutRef.current) {
+      clearTimeout(hoverTimeoutRef.current);
+      hoverTimeoutRef.current = null;
+    }
+  };
+
+  const handleMouseEnter = (e: React.MouseEvent, r: SearchResult) => {
+    clearHoverTimer();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const winW = typeof window !== "undefined" ? window.innerWidth : 1200;
+    const winH = typeof window !== "undefined" ? window.innerHeight : 800;
+    const isRightNearEdge = rect.right + 380 > winW;
+    const xPos = isRightNearEdge ? Math.max(16, rect.left - 372) : rect.right + 12;
+    const yPos = Math.max(16, Math.min(rect.top - 16, winH - 420));
+
+    setHoveredCard({ result: r, x: xPos, y: yPos });
   };
 
   const handleMouseLeave = () => {
-    setHoveredCard(null);
+    clearHoverTimer();
+    hoverTimeoutRef.current = setTimeout(() => {
+      setHoveredCard(null);
+    }, 150);
   };
 
   const doneItems = items.filter((i) => i.results && i.results.length > 0);
@@ -530,6 +541,8 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
       {/* Floating Hover Details Card */}
       {hoveredCard && (
         <div
+          onMouseEnter={clearHoverTimer}
+          onMouseLeave={handleMouseLeave}
           style={{
             position: "fixed",
             left: Math.min(hoveredCard.x, typeof window !== "undefined" ? window.innerWidth - 380 : 500),
@@ -542,7 +555,7 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
             boxShadow: "0 20px 40px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.1)",
             zIndex: 9999,
             backdropFilter: "blur(16px)",
-            pointerEvents: "none",
+            pointerEvents: "auto",
             color: "var(--text-primary, #f8fafc)",
             fontSize: 13,
           }}
@@ -650,7 +663,7 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
               </div>
               <button
                 className="btn-secondary"
-                style={{ borderRadius: "50%", width: 32, height: 32, padding: 0 }}
+                style={{ borderRadius: "50%", width: 32, height: 32, padding: 0, display: "flex", alignItems: "center", justifyContent: "center", lineHeight: 1, fontSize: 15, flexShrink: 0 }}
                 onClick={() => setQuickDetailResult(null)}
               >
                 ✕

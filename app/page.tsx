@@ -189,7 +189,7 @@ export default function WiseShopper() {
 
       setItems((prev) =>
         prev.map((i) =>
-          i.id === item.id ? { ...i, status: "done", results } : i
+          i.id === item.id ? { ...i, status: "done", category: data.category || i.category, results } : i
         )
       );
       return results;

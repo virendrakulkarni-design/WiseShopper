@@ -74,6 +74,33 @@ export function getCategoryPlatforms(category: string): Platform[] {
   return filtered.length > 0 ? filtered : platforms;
 }
 
+export function detectProductCategory(query: string): string {
+  const lq = query.toLowerCase();
+  if (/(syndopa|dolo|crocin|combiflam|paracetamol|azithromycin|amoxicillin|pantop|omez|shelcal|zincovit|becosules|volini|moov|disprin|eno|vicks|tablet|capsule|syrup|drops|ointment|inhaler|antibiotic|insulin|medicine|strip|\bmg\b|\bcr\b)/.test(lq)) {
+    return "medicines";
+  }
+  if (/(threptin|horlicks|protinex|ensure|protein|whey|vitamin|omega|probiotic|glucon|electral|ors|thermometer|oximeter|bp monitor|bandage|surgical|ayurvedic)/.test(lq)) {
+    return "healthcare";
+  }
+  if (/(harpic|lizol|surf|ariel|rin matic|henko|detergent|vim|glito|dishwash|floor cleaner|glass cleaner|bathroom cleaner|scrub|tissue|napkin|camphor|agarbatti|diya|matches|goodknight|mosquito|mop|broom|bucket|basket|chair|hanger|foil|garbage)/.test(lq)) {
+    return "household";
+  }
+  if (/(soap|shampoo|conditioner|toothpaste|closeup|colgate|toothbrush|handwash|body wash|face wash|cream|lotion|moisturiser|moisturizer|shaving|foam|razor|deodorant|perfume|hair oil|coconut oil|parachute|diaper|huggies|pampers|wipes|mamy poko|sanitary|stayfree|whisper|sunscreen|serum|nail clipper)/.test(lq)) {
+    return "personal_care";
+  }
+  if (/(notebook|drawing book|pen\b|pencil|fevi|glue|tape|marker|paper|folder|calculator|stationary|stationery)/.test(lq)) {
+    return "stationary";
+  }
+  if (/(charger|cable|earphone|headphone|mouse|keyboard|usb|power bank|led bulb|kettle|mixer|iron|electronics)/.test(lq)) {
+    return "electronics";
+  }
+  if (/(rice|atta|wheat|flour|dal|toor|moong|chana|urad|masoor|matki|rajma|kabuli|besan|rava|poha|sabudana|daliya|salt|sugar|jaggery|oil|ghee|butter|cheese|paneer|milk|curd|tea|chai|coffee|masala|hing|jeera|ajma|turmeric|chilli|elaichi|cardamom|peanut|makhana|kaju|cashew|biscuit|cookies|chips|wafers|chiwda|kachori|namkeen|bhakarwadi|noodles|maggi|oats|ketchup|sauce|pickle|papad|soda|juice|sharbat|honey|jam|bread|egg|peas|corn|vermicelli|mayonnaise)/.test(lq)) {
+    return "grocery";
+  }
+  return "all";
+}
+
+
 export function buildSearchUrl(platform: Platform, query: string): string {
   return platform.searchUrl.replace("{query}", query);
 }
@@ -157,7 +184,7 @@ async function fetchRealResults(
     const platform = relevantPlatforms.find((p) => p.id === d.platformId) || platforms.find((p) => p.id === d.platformId) || relevantPlatforms[0];
     return {
       platform,
-      searchUrl: d.searchUrl,
+      searchUrl: buildSearchUrl(platform, encodeURIComponent(normalizedQuery)),
       estimatedPrice: d.estimatedPrice,
       estimatedMrp: d.estimatedMrp,
       discount: d.discount,
@@ -192,34 +219,18 @@ export async function getAllSearchResults(
   category: string = "all",
   cartValue: number = 0
 ): Promise<SearchResult[]> {
+  const effectiveCategory =
+    !category || category === "all" || category === "other"
+      ? detectProductCategory(normalizedQuery)
+      : category;
+
   // If a Gemini API key is present, try real fetch first
   if (USE_REAL_DATA) {
     try {
-      const real = await fetchRealResults(normalizedQuery, category, cartValue);
+      const real = await fetchRealResults(normalizedQuery, effectiveCategory, cartValue);
       if (real && real.length) return real;
     } catch (e) {
       console.warn("Real data fetch failed, falling back to demo mode:", e);
-    }
-  }
-
-  let effectiveCategory = category;
-  if (!effectiveCategory || effectiveCategory === "all" || effectiveCategory === "other") {
-    const lq = normalizedQuery.toLowerCase();
-    if (lq.includes("milk") || lq.includes("bread") || lq.includes("sugar") || lq.includes("rice") || lq.includes("atta")) {
-      effectiveCategory = "grocery";
-    } else if (
-      lq.includes("dolo") ||
-      lq.includes("ortho") ||
-      lq.includes("syndopa") ||
-      lq.includes("tablet") ||
-      lq.includes("capsule") ||
-      lq.includes("cr") ||
-      lq.includes("strip") ||
-      lq.includes("medicine")
-    ) {
-      effectiveCategory = "medicines";
-    } else {
-      effectiveCategory = "all";
     }
   }
 

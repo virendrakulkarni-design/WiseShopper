@@ -30,6 +30,8 @@ interface SearchSectionProps {
   isSearchingAll: boolean;
   onSelectActiveItem: (id: string) => void;
   showToast: (msg: string) => void;
+  savedDMartItems?: PurchaseRecord[];
+  onOpenDMartSync?: () => void;
 }
 
 const POPULAR_CATEGORIES = [
@@ -60,6 +62,8 @@ export const SearchSection: React.FC<SearchSectionProps> = ({
   isSearchingAll,
   onSelectActiveItem,
   showToast,
+  savedDMartItems = [],
+  onOpenDMartSync,
 }) => {
   const [inputText, setInputText] = useState("");
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -126,13 +130,23 @@ export const SearchSection: React.FC<SearchSectionProps> = ({
                   padding: "1px 6px",
                 }}
               >
-                v2.2.0
+                v2.3.0
               </span>
             </div>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               <span className={`lang-badge lang-${detectedLang}`}>
                 {getLanguageLabel(detectedLang)}
               </span>
+              {onOpenDMartSync && (
+                <button
+                  className="btn-secondary"
+                  style={{ padding: "4px 10px", fontSize: 12, borderRadius: 16, borderColor: "rgba(34,197,94,0.4)", color: "#22c55e" }}
+                  onClick={onOpenDMartSync}
+                  title="Connect & extract your older DMart orders"
+                >
+                  🏬 DMart Orders
+                </button>
+              )}
               <button
                 className="btn-secondary"
                 style={{ padding: "4px 10px", fontSize: 12, borderRadius: 16 }}

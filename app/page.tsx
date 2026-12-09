@@ -9,6 +9,8 @@ import {
   wasItemPurchasedBefore,
   getTotalSavings,
   addPurchase,
+  deletePurchase,
+  getSavedDMartItems,
   PurchaseRecord,
 } from "@/lib/history-tracker";
 import { getSavedLocation, saveSelectedLocation, LocationInfo } from "@/lib/locations";
@@ -19,6 +21,7 @@ import { SearchSection, ShoppingItem } from "@/components/search/SearchSection";
 import { ResultsTable } from "@/components/results/ResultsTable";
 import { CartOptimizer } from "@/components/optimizer/CartOptimizer";
 import { HistoryView } from "@/components/history/HistoryView";
+import { DMartSyncModal } from "@/components/history/DMartSyncModal";
 import { SavingsDashboard } from "@/components/savings/SavingsDashboard";
 import { ClarificationModal, ClarificationData } from "@/components/ui/ClarificationModal";
 
@@ -41,6 +44,8 @@ export default function WiseShopper() {
   const [theme, setTheme] = useState<string>("dark");
   const [cartSelections, setCartSelections] = useState<Record<string, boolean>>({});
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [showDMartSync, setShowDMartSync] = useState(false);
+  const [savedDMartItems, setSavedDMartItems] = useState<PurchaseRecord[]>([]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -55,6 +60,7 @@ export default function WiseShopper() {
 
   useEffect(() => {
     setHistory(loadHistory());
+    setSavedDMartItems(getSavedDMartItems());
     setStats(getTotalSavings());
     setLocationState(getSavedLocation());
 
@@ -361,6 +367,20 @@ export default function WiseShopper() {
   };
 
   // ── Record a purchase ──
+  const handleOrdersSynced = (updatedHistory: PurchaseRecord[]) => {
+    setHistory(updatedHistory);
+    setSavedDMartItems(getSavedDMartItems());
+    setStats(getTotalSavings());
+  };
+
+  const handleDeleteHistoryRecord = (id: string) => {
+    const updated = deletePurchase(id);
+    setHistory(updated);
+    setSavedDMartItems(getSavedDMartItems());
+    setStats(getTotalSavings());
+    showToast("🗑️ Removed record from saved history");
+  };
+
   const handleRecordPurchase = (item: ShoppingItem, result: SearchResult) => {
     addPurchase({
       item: item.normalized,
@@ -379,6 +399,7 @@ export default function WiseShopper() {
       payment_method: "UPI",
     });
     setHistory(loadHistory());
+    setSavedDMartItems(getSavedDMartItems());
     setStats(getTotalSavings());
     showToast(`✅ Purchase recorded! Saved ₹${result.estimatedMrp - result.estimatedPrice} on ${item.normalized}`);
   };
@@ -424,6 +445,8 @@ export default function WiseShopper() {
             setView("results");
           }}
           showToast={showToast}
+          savedDMartItems={savedDMartItems}
+          onOpenDMartSync={() => setShowDMartSync(true)}
         />
       )}
 
@@ -435,7 +458,7 @@ export default function WiseShopper() {
               <div className="results-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <span>📊 Multi-Platform Price Comparison</span>
                 <span style={{ fontSize: 12, padding: "2px 8px", background: "rgba(34,197,94,0.15)", color: "#22c55e", border: "1px solid rgba(34,197,94,0.4)", borderRadius: 12, fontWeight: 700 }}>
-                  v2.2.0
+                  v2.3.0
                 </span>
               </div>
               <div className="results-subtitle">
@@ -480,10 +503,25 @@ export default function WiseShopper() {
       )}
 
       {/* HISTORY VIEW */}
-      {view === "history" && <HistoryView history={history} />}
+      {view === "history" && (
+        <HistoryView
+          history={history}
+          onOpenDMartSync={() => setShowDMartSync(true)}
+          onDeleteRecord={handleDeleteHistoryRecord}
+        />
+      )}
 
       {/* SAVINGS VIEW */}
       {view === "savings" && <SavingsDashboard stats={stats} history={history} />}
+
+      {/* DMart Order Sync Modal */}
+      <DMartSyncModal
+        isOpen={showDMartSync}
+        onClose={() => setShowDMartSync(false)}
+        pincode={location.pincode}
+        onOrdersSynced={handleOrdersSynced}
+        showToast={showToast}
+      />
 
       {/* FOOTER */}
       <footer className="footer">

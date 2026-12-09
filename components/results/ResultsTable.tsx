@@ -189,6 +189,43 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
         )}
       </div>
 
+      {/* Saved DMart / Historical Purchase Reference */}
+      {currentItem.prevPurchase && (() => {
+        const prev = currentItem.prevPurchase;
+        const bestNow = sorted[0]?.totalCost ?? 0;
+        const diff = prev.total - bestNow;
+        return (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 10,
+              padding: "10px 14px",
+              borderRadius: 12,
+              marginBottom: 14,
+              background: diff >= 0 ? "rgba(34, 197, 94, 0.1)" : "rgba(245, 158, 11, 0.1)",
+              border: diff >= 0 ? "1px solid rgba(34, 197, 94, 0.35)" : "1px solid rgba(245, 158, 11, 0.35)",
+              fontSize: 13,
+            }}
+          >
+            <div>
+              <strong>📌 Saved Reference ({prev.platform}):</strong> You paid{" "}
+              <strong>{formatINR(prev.total)}</strong> on {prev.date}
+              {prev.orderId ? ` (Order #${prev.orderId})` : ""}.
+            </div>
+            <div style={{ fontWeight: 700, color: diff >= 0 ? "#22c55e" : "#fbbf24" }}>
+              {diff > 0
+                ? `🎉 Today's best is ${formatINR(diff)} cheaper!`
+                : diff < 0
+                ? `⚠️ Today's best is ${formatINR(Math.abs(diff))} higher than your saved order`
+                : "✅ Same price as your saved order"}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Ambiguity / Form Warning */}
       {currentItem.results[0]?.productFormWarning && (
         <div className="ambiguity-banner">

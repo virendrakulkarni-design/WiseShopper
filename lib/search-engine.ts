@@ -2,6 +2,7 @@
 // Builds search URLs for all platforms given an item query
 
 import platformsData from "@/data/platforms.json";
+import { getSeedDMartRecords } from "@/data/dmart-seed";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 // Next.js automatically loads .env.local; no need for dotenv.
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "";
@@ -64,6 +65,7 @@ export interface SearchResult {
     sparkline: number[];
   };
   aiSummary?: string;
+  priceSource?: "verified_invoice" | "estimated";
 }
 
 const platforms: Platform[] = platformsData as Platform[];
@@ -212,6 +214,63 @@ function generateMockAiSummary(rating: number, positiveReviews: number): string 
   }
 }
 
+
+function deterministicHash(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) / 4294967295; // 0..1
+}
+
+const STRICT_VARIANTS = [
+  "unsalted", "salted", "sugar free", "diet", "zero", "decaf",
+  "chocolate", "vanilla", "cr", "plus", "forte", "sr",
+  "green", "brown", "active", "gold", "lite"
+];
+
+function findVerifiedDMartInvoiceMatch(query: string): { price: number; mrp: number; date: string } | null {
+  const lq = query.toLowerCase().trim();
+  if (!lq) return null;
+  const seed = getSeedDMartRecords();
+
+  const hasConflict = (recItem: string) => {
+    const ri = recItem.toLowerCase();
+    for (const mod of STRICT_VARIANTS) {
+      const re = new RegExp("\\b" + mod + "\\b", "i");
+      if (re.test(lq) !== re.test(ri)) return true;
+    }
+    return false;
+  };
+
+  // Direct substring match
+  const direct = seed.find((r) => {
+    const ri = r.item.toLowerCase();
+    if (hasConflict(ri)) return false;
+    return ri.includes(lq) || lq.includes(ri);
+  });
+  if (direct) return { price: direct.price, mrp: direct.mrp, date: direct.date };
+
+  // Token overlap match
+  const tokens = lq
+    .replace(/(\d+)(gm|g|kg|ml|l|ltr)\b/gi, "$1 $2")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length > 1 && !["pack", "box", "pcs", "bottle", "pouch", "gm", "kg", "ml"].includes(t));
+
+  if (tokens.length < 2) return null;
+  for (const r of seed) {
+    const ri = r.item.toLowerCase();
+    if (hasConflict(ri)) continue;
+    const matched = tokens.filter((t) => new RegExp("\\b" + t + "\\b", "i").test(ri)).length;
+    if (matched >= 2 && matched / tokens.length >= 0.7) {
+      return { price: r.price, mrp: r.mrp, date: r.date };
+    }
+  }
+  return null;
+}
+
 export async function getAllSearchResults(
   normalizedQuery: string,
   category: string = "all",
@@ -232,15 +291,34 @@ export async function getAllSearchResults(
     }
   }
 
-  // Demo fallback (original simulation)
+  // Deterministic & invoice-anchored pricing (no random stock/price discrepancies)
   const relevantPlatforms = getCategoryPlatforms(effectiveCategory);
   const { form, warning } = detectProductForm(normalizedQuery);
+  const verifiedDmart = findVerifiedDMartInvoiceMatch(normalizedQuery);
 
   return relevantPlatforms.map((platform) => {
-    const basePrice = simulatePrice(normalizedQuery, effectiveCategory);
-    const mrp = Math.round(basePrice * (1 + Math.random() * 0.3 + 0.1));
-    const price = Math.round(basePrice * (0.85 + Math.random() * 0.25));
-    const discountPct = Math.round(((mrp - price) / mrp) * 100);
+    const h1 = deterministicHash(normalizedQuery.toLowerCase() + "::" + platform.id);
+    const h2 = deterministicHash(platform.id + "::" + normalizedQuery.toLowerCase());
+
+    let mrp: number;
+    let price: number;
+    let priceSource: "verified_invoice" | "estimated" = "estimated";
+
+    if (verifiedDmart && platform.id === "dmart") {
+      price = verifiedDmart.price;
+      mrp = verifiedDmart.mrp;
+      priceSource = "verified_invoice";
+    } else {
+      const anchor = verifiedDmart ? verifiedDmart.mrp : simulatePrice(normalizedQuery, effectiveCategory);
+      mrp = verifiedDmart ? verifiedDmart.mrp : Math.round(anchor * (1.1 + h1 * 0.15));
+      // Platform-realistic discount spread (no wild random spikes)
+      const factor = verifiedDmart
+        ? Math.min(0.98, Math.max(0.72, (verifiedDmart.price / verifiedDmart.mrp) + (h1 - 0.5) * 0.12))
+        : 0.85 + h1 * 0.13;
+      price = Math.max(1, Math.round(mrp * factor));
+    }
+
+    const discountPct = Math.max(0, Math.round(((mrp - price) / mrp) * 100));
 
     const deliveryCharge =
       cartValue >= platform.deliveryThreshold && platform.deliveryThreshold > 0
@@ -252,9 +330,9 @@ export async function getAllSearchResults(
         : platform.avgDelivery;
 
     const total = price + deliveryCharge;
-    const rating = parseFloat((3.5 + Math.random() * 1.5).toFixed(1));
-    const reviewCount = Math.floor(Math.random() * 5000) + 100;
-    const positiveReviews = Math.floor(70 + Math.random() * 28);
+    const rating = parseFloat((4.0 + h2 * 0.8).toFixed(1));
+    const reviewCount = Math.floor(h1 * 3500) + 250;
+    const positiveReviews = Math.floor(78 + h2 * 18);
 
     return {
       platform,
@@ -267,7 +345,9 @@ export async function getAllSearchResults(
       rating,
       reviewCount,
       positiveReviews,
-      inStock: Math.random() > 0.1,
+      inStock: true,
+      priceSource,
+      badge: priceSource === "verified_invoice" ? "✓ Verified Invoice" : undefined,
       imageUrl: buildImageUrl(normalizedQuery, platform.id),
       productForm: form,
       productFormWarning: warning,
@@ -283,21 +363,23 @@ function simulatePrice(query: string, category: string): number {
     if (lq.includes("syndopa")) return 280;
     if (lq.includes("dolo") || lq.includes("crocin") || lq.includes("650")) return 30;
     if (lq.includes("strip") || lq.includes("pack")) return 120;
-    return 80 + Math.random() * 200;
+    return 140;
   }
+  if (lq.includes("amul") && lq.includes("butter")) return lq.includes("500") ? 285 : 58;
+  if (lq.includes("tata salt")) return 29;
   if (category === "grocery" || lq.includes("rice") || lq.includes("flour") || lq.includes("oil")) {
-    return 50 + Math.random() * 300;
+    return 120;
   }
   if (lq.includes("shampoo") || lq.includes("soap") || lq.includes("toothpaste")) {
-    return 80 + Math.random() * 400;
+    return 180;
   }
   if (category === "household" || lq.includes("detergent") || lq.includes("cleaner")) {
-    return 100 + Math.random() * 500;
+    return 190;
   }
   if (category === "stationary" || lq.includes("pen") || lq.includes("notebook")) {
-    return 20 + Math.random() * 200;
+    return 60;
   }
-  return 100 + Math.random() * 500;
+  return 190;
 }
 
 function generateMockPriceInsight(currentPrice: number) {

@@ -478,7 +478,7 @@ export default function WiseShopper() {
           </div>
 
           <div className="demo-notice">
-            ℹ️ <strong>Live Price Mode</strong>: Prices shown are real-time estimates across Indian platforms. Click &nbsp;<strong>&ldquo;Store Name ↗&rdquo;</strong>&nbsp; to open the direct product page.
+            ℹ️ <strong>Price &amp; Stock Notice</strong>: <strong>✓ Verified Invoice</strong> prices on DMart Ready come directly from your saved DMart bills. Other store prices are estimates—click &nbsp;<strong>&ldquo;Store Name ↗&rdquo;</strong>&nbsp; to verify live price &amp; stock on the store app.
           </div>
 
           <ResultsTable

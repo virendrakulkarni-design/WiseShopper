@@ -27,7 +27,7 @@ export interface PurchaseRecord {
 }
 
 const STORAGE_KEY = "wiseshopper_history";
-const SEED_FLAG_KEY = "wiseshopper_dmart_seed_v1";
+const SEED_FLAG_KEY = "wiseshopper_dmart_seed_v3";
 
 function parseStoredHistory(): PurchaseRecord[] {
   if (typeof window === "undefined") return [];

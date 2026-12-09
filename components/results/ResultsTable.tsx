@@ -463,7 +463,7 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
                     {r.badge && (
                       <span
                         className={`result-badge ${
-                          r.badge.includes("Value")
+                          (r.badge.includes("Value") || r.badge.includes("Verified"))
                             ? "badge-best"
                             : r.badge.includes("Fast")
                             ? "badge-fastest"

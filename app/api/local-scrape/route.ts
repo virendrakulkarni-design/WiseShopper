@@ -1,0 +1,267 @@
+// app/api/local-scrape/route.ts
+// Opens local Chrome/Edge tabs via Playwright on the user's PC, scrapes rendered live prices & offers,
+// and closes every tab automatically. Disabled on Vercel serverless (returns supported: false).
+
+import { NextRequest, NextResponse } from "next/server";
+
+export const dynamic = "force-dynamic";
+
+interface ScrapeTarget {
+  id: string;
+  name: string;
+  searchUrl: string;
+}
+
+export interface ScrapedPlatformResult {
+  platformId: string;
+  status: "ok" | "blocked" | "not_found" | "error";
+  price?: number;
+  mrp?: number;
+  title?: string;
+  offerText?: string;
+  inStock?: boolean;
+  reason?: string;
+}
+
+const PINCODE_COORDS: Record<string, { latitude: number; longitude: number }> = {
+  "411017": { latitude: 18.5913, longitude: 73.7915 }, // Pimpri / Rahatani, Pune
+  "411001": { latitude: 18.5204, longitude: 73.8567 }, // Pune Central
+  "400001": { latitude: 18.9388, longitude: 72.8354 }, // Mumbai
+  "560001": { latitude: 12.9716, longitude: 77.5946 }, // Bengaluru
+  "110001": { latitude: 28.6139, longitude: 77.209 },  // New Delhi
+};
+
+async function launchLocalBrowser() {
+  const { chromium } = await import("playwright-core");
+  for (const channel of ["chrome", "msedge"] as const) {
+    try {
+      return await chromium.launch({
+        channel,
+        headless: true,
+        args: ["--disable-blink-features=AutomationControlled"],
+      });
+    } catch {
+      // Try next installed browser channel
+    }
+  }
+  return null;
+}
+
+async function scrapeSingleTab(
+  context: Awaited<ReturnType<NonNullable<Awaited<ReturnType<typeof launchLocalBrowser>>>["newContext"]>>,
+  target: ScrapeTarget,
+  query: string
+): Promise<ScrapedPlatformResult> {
+  const page = await context.newPage();
+  try {
+    await page.goto(target.searchUrl, { waitUntil: "domcontentloaded", timeout: 15000 });
+    await page
+      .waitForFunction(() => (document.body?.innerText || "").includes("₹"), { timeout: 5500 })
+      .catch(() => {});
+    await page.waitForTimeout(800);
+
+    const extracted = await page.evaluate((rawQuery: string) => {
+      const bodyText = (document.body?.innerText || "").slice(0, 15000);
+      const lowerBody = bodyText.toLowerCase();
+
+      if (
+        /verify you are human|captcha|robot check|are you a robot|access denied|cloudflare/i.test(
+          lowerBody
+        ) &&
+        bodyText.length < 2500
+      ) {
+        return { status: "blocked" as const, reason: "Human check / bot gate" };
+      }
+
+      const tokens = rawQuery
+        .toLowerCase()
+        .replace(/(\d+)(gm|g|kg|ml|l|ltr)\b/gi, "$1 $2")
+        .split(/\s+/)
+        .filter((t) => t.length >= 2 && !["gm", "kg", "ml", "pack", "the", "and"].includes(t));
+
+      // Collect candidate product containers
+      const selectors = [
+        "[data-testid*='product']",
+        "[data-component-type='s-search-result']",
+        "a[href*='/prn/']",
+        "a[href*='/p/']",
+        "a[href*='/dp/']",
+        "[class*='ProductCard']",
+        "[class*='product-card']",
+        "[class*='plp-card']",
+        "[class*='style__product']",
+        "li",
+        "article",
+        "div[role='button']",
+      ];
+
+      const seen = new Set<HTMLElement>();
+      const candidates: HTMLElement[] = [];
+      for (const sel of selectors) {
+        document.querySelectorAll<HTMLElement>(sel).forEach((el) => {
+          if (seen.has(el)) return;
+          const txt = el.innerText || "";
+          if (txt.length >= 15 && txt.length <= 750 && /₹\s*\d+/.test(txt)) {
+            seen.add(el);
+            candidates.push(el);
+          }
+        });
+        if (candidates.length >= 25) break;
+      }
+
+      // Score candidates by strict whole-word query token overlap
+      let bestCard: HTMLElement | null = null;
+      let bestScore = 0;
+
+      for (const el of candidates) {
+        const txt = (el.innerText || "").toLowerCase();
+        const hits = tokens.filter((t) => {
+          const escaped = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const re = /^\d+$/.test(t)
+            ? new RegExp(`\\b${escaped}(?:g|gm|kg|ml|l|mg)?\\b`, "i")
+            : new RegExp(`\\b${escaped}\\b`, "i");
+          return re.test(txt);
+        }).length;
+        const score = tokens.length > 0 ? hits / tokens.length : 0;
+        const hasFirstToken =
+          tokens.length > 0 && new RegExp(`\\b${tokens[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(txt);
+        if (score > bestScore && hasFirstToken && hits >= tokens.length) {
+          bestScore = score;
+          bestCard = el;
+        }
+      }
+
+      if (!bestCard) {
+        return { status: "not_found" as const, reason: "No exact matching product card rendered" };
+      }
+
+      const cardText = bestCard.innerText || "";
+      const lines = cardText
+        .split(/\n+/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+
+      // Extract selling price & MRP cleanly (skip unit prices like ₹45/100g, delivery fees, cashback)
+      let sellingPrice = 0;
+      let mrpPrice = 0;
+      for (const line of lines) {
+        if (/delivery|shipping|free above|min order|cashback/i.test(line)) continue;
+        // Strip unit price segments like "(₹45/100 g)" or "₹45 / 100g"
+        const cleanedLine = line.replace(/\(?\s*₹\s*[\d,]+(?:\.\d+)?\s*\/\s*[^)\n]+/gi, "");
+        const matches = [...cleanedLine.matchAll(/₹\s*([\d,]+(?:\.\d{1,2})?)/g)];
+        for (const m of matches) {
+          const num = Math.round(parseFloat(m[1].replace(/,/g, "")));
+          if (num <= 0 || num >= 200000) continue;
+          if (/m\.?r\.?p\.?/i.test(cleanedLine)) {
+            if (num > mrpPrice) mrpPrice = num;
+          } else if (sellingPrice === 0) {
+            sellingPrice = num;
+          } else if (num > sellingPrice && mrpPrice === 0) {
+            mrpPrice = num;
+          }
+        }
+      }
+
+      if (sellingPrice === 0) {
+        return { status: "not_found" as const, reason: "No valid ₹ selling price found" };
+      }
+
+      const mrp = mrpPrice > sellingPrice ? mrpPrice : sellingPrice;
+
+      // Pick first descriptive line as title
+      const titleLine =
+        lines.find(
+          (l) =>
+            l.length >= 6 &&
+            !/^₹|^add$|^buy|^save|\d+%\s*off|^m\.?r\.?p/i.test(l) &&
+            tokens.some((t) => l.toLowerCase().includes(t))
+        ) || lines[0];
+
+      // Pick offer/scheme line if present
+      const offerLine = lines.find((l) =>
+        /(\d+%\s*off|save\s*₹|deal|bogo|buy \d|combo|super saver|bank offer)/i.test(l)
+      );
+
+      const outOfStock = /out of stock|currently unavailable|sold out|notify me/i.test(cardText);
+
+      return {
+        status: "ok" as const,
+        price: sellingPrice,
+        mrp,
+        title: titleLine?.slice(0, 90),
+        offerText: offerLine?.slice(0, 70),
+        inStock: !outOfStock,
+      };
+    }, query);
+
+    return { platformId: target.id, ...extracted };
+  } catch (err) {
+    return {
+      platformId: target.id,
+      status: "error",
+      reason: err instanceof Error ? err.message.slice(0, 80) : "Navigation failed",
+    };
+  } finally {
+    await page.close().catch(() => {});
+  }
+}
+
+export async function POST(req: NextRequest) {
+  if (process.env.VERCEL) {
+    return NextResponse.json({
+      supported: false,
+      reason:
+        "Local browser scraping only runs when WiseShopper is running on your own PC (npm run dev). Cloud/Vercel servers cannot run local Chrome or bypass portal WAFs.",
+    });
+  }
+
+  let body: { query?: string; pincode?: string; platforms?: ScrapeTarget[] };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+
+  const query = (body.query || "").trim();
+  const platforms = Array.isArray(body.platforms) ? body.platforms : [];
+  if (!query || platforms.length === 0) {
+    return NextResponse.json({ error: "Missing query or platforms" }, { status: 400 });
+  }
+
+  const browser = await launchLocalBrowser();
+  if (!browser) {
+    return NextResponse.json({
+      supported: false,
+      reason:
+        "Could not find Chrome or Microsoft Edge installed on this machine for local live scraping.",
+    });
+  }
+
+  const coords = PINCODE_COORDS[body.pincode || "411017"] || PINCODE_COORDS["411017"];
+
+  try {
+    const context = await browser.newContext({
+      userAgent:
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      viewport: { width: 1366, height: 850 },
+      geolocation: coords,
+      permissions: ["geolocation"],
+      locale: "en-IN",
+    });
+
+    const results: ScrapedPlatformResult[] = [];
+    // Run in batches of 3 tabs at a time and close each tab right after reading
+    for (let i = 0; i < platforms.length; i += 3) {
+      const batch = platforms.slice(i, i + 3);
+      const batchResults = await Promise.all(
+        batch.map((target) => scrapeSingleTab(context, target, query))
+      );
+      results.push(...batchResults);
+    }
+
+    await context.close().catch(() => {});
+    return NextResponse.json({ supported: true, results });
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}

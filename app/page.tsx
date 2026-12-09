@@ -74,6 +74,7 @@ export default function WiseShopper() {
   const [activeItemId, setActiveItemId] = useState<string | null>(null);
   const [clarification, setClarification] = useState<ClarificationData | null>(null);
   const [isSearchingAll, setIsSearchingAll] = useState(false);
+  const [isLiveScraping, setIsLiveScraping] = useState(false);
   const [cartPlans, setCartPlans] = useState<BundlePlan[]>([]);
   const [splitPlan, setSplitPlan] = useState<BundlePlan[]>([]);
   const [splitSavings, setSplitSavings] = useState(0);
@@ -368,6 +369,102 @@ export default function WiseShopper() {
     });
   };
 
+  // ── Fetch live prices & offers via local Chrome/Edge tabs (when running on PC) ──
+  const handleFetchLiveLocal = async () => {
+    const targetItem = items.find((i) => i.id === activeItemId) || items.find((i) => i.status === "done");
+    if (!targetItem || !targetItem.results || targetItem.results.length === 0) return;
+
+    setIsLiveScraping(true);
+    try {
+      const res = await fetch("/api/local-scrape", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: targetItem.normalized,
+          pincode: location.pincode,
+          platforms: targetItem.results.map((r) => ({
+            id: r.platform.id,
+            name: r.platform.name,
+            searchUrl: r.searchUrl,
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (!data.supported) {
+        showToast(`ℹ️ ${data.reason || "Local browser scraping requires running on your PC (npm run dev)."}`);
+        return;
+      }
+
+      const scrapedList: Array<{
+        platformId: string;
+        status: string;
+        price?: number;
+        mrp?: number;
+        title?: string;
+        offerText?: string;
+        inStock?: boolean;
+      }> = data.results || [];
+
+      const byPlatform = new Map(scrapedList.map((s) => [s.platformId, s]));
+      let successCount = 0;
+
+      const updatedResults = rankResults(
+        targetItem.results.map((r) => {
+          const s = byPlatform.get(r.platform.id);
+          if (!s || s.status !== "ok" || !s.price || s.price <= 0) return r;
+          successCount++;
+          const price = s.price;
+          const mrp = s.mrp && s.mrp > price ? s.mrp : price;
+          const discount = mrp > price ? Math.round(((mrp - price) / mrp) * 100) : 0;
+          const deliveryCharge =
+            (r.platform.deliveryThreshold > 0 && price >= r.platform.deliveryThreshold) ||
+            r.platform.deliveryThreshold === 0
+              ? 0
+              : r.platform.avgDelivery;
+          return {
+            ...r,
+            estimatedPrice: price,
+            estimatedMrp: mrp,
+            discount,
+            deliveryCharge,
+            totalCost: price + deliveryCharge,
+            inStock: s.inStock ?? true,
+            priceVerified: true,
+            priceSource: "live_scraped" as const,
+            liveOffer: s.offerText,
+            liveTitle: s.title,
+            badge: s.offerText ? `⚡ ${s.offerText.slice(0, 26)}` : "⚡ Live Verified",
+          };
+        })
+      );
+
+      const updatedItems = items.map((i) =>
+        i.id === targetItem.id ? { ...i, results: updatedResults } : i
+      );
+      setItems(updatedItems);
+
+      const completed = updatedItems
+        .filter((i) => i.status === "done" && i.results && i.results.length > 0)
+        .map((i) => ({ itemName: i.normalized, results: i.results! }));
+      if (completed.length > 0) {
+        const { singlePlatformPlans, bestSplit, savings } = optimizeCart(completed);
+        setCartPlans(singlePlatformPlans);
+        setSplitPlan(bestSplit);
+        setSplitSavings(savings);
+      }
+
+      if (successCount > 0) {
+        showToast(`⚡ Scraped live prices from ${successCount}/${targetItem.results.length} stores (tabs closed)`);
+      } else {
+        showToast("⚠️ Stores blocked headless fetch or showed no matching card — try Check Live Price ↗");
+      }
+    } catch {
+      showToast("❌ Local live scrape failed — check console or pin price manually.");
+    } finally {
+      setIsLiveScraping(false);
+    }
+  };
+
   // ── Pin live price seen on a portal ──
   const handlePinPrice = (itemId: string, platformId: string, price: number, mrp?: number) => {
     const targetItem = items.find((i) => i.id === itemId);
@@ -535,7 +632,16 @@ export default function WiseShopper() {
                 Delivering to <strong>{location.area}, {location.city} ({location.pincode})</strong> • Real-time offers & live delivery charges
               </div>
             </div>
-            <div style={{ display: "flex", gap: 8 }}>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button
+                className="btn-primary"
+                onClick={handleFetchLiveLocal}
+                disabled={isLiveScraping || isSearchingAll}
+                title="Opens background Chrome/Edge tabs on your PC, scrapes live prices & offers, and closes tabs automatically"
+                style={{ padding: "8px 14px", fontSize: 13 }}
+              >
+                {isLiveScraping ? "⏳ Scraping Live Tabs…" : "⚡ Fetch Live Prices (Local PC)"}
+              </button>
               <button className="btn-secondary" onClick={() => setView("home")}>
                 ← Back to Search
               </button>

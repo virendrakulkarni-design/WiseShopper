@@ -66,7 +66,9 @@ export interface SearchResult {
   };
   aiSummary?: string;
   priceVerified: boolean;
-  priceSource: "verified_invoice" | "user_pinned" | "unverified";
+  priceSource: "verified_invoice" | "user_pinned" | "live_scraped" | "unverified";
+  liveOffer?: string;
+  liveTitle?: string;
 }
 
 const platforms: Platform[] = platformsData as Platform[];

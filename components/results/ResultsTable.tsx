@@ -416,6 +416,16 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
                         {r.estimatedMrp > r.estimatedPrice && (
                           <div className="mrp-strike">MRP {formatINR(r.estimatedMrp)}</div>
                         )}
+                        {r.liveTitle && (
+                          <div style={{ fontSize: 10.5, color: "var(--text-muted)", marginTop: 2, maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.liveTitle}>
+                            {r.liveTitle}
+                          </div>
+                        )}
+                        {r.liveOffer && (
+                          <div style={{ fontSize: 10.5, color: "#fbbf24", fontWeight: 600, marginTop: 1 }}>
+                            🏷️ {r.liveOffer}
+                          </div>
+                        )}
                         {r.priceSource === "user_pinned" && onPinPrice && (
                           <button
                             type="button"

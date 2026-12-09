@@ -25,6 +25,46 @@ import { DMartSyncModal } from "@/components/history/DMartSyncModal";
 import { SavingsDashboard } from "@/components/savings/SavingsDashboard";
 import { ClarificationModal, ClarificationData } from "@/components/ui/ClarificationModal";
 
+const PINNED_PRICES_KEY = "wiseshopper_pinned_prices_v1";
+
+function loadPinnedPrices(): Record<string, { price: number; mrp?: number }> {
+  if (typeof window === "undefined") return {};
+  try {
+    return JSON.parse(localStorage.getItem(PINNED_PRICES_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function applyPinnedPrices(query: string, results: SearchResult[]): SearchResult[] {
+  const pinned = loadPinnedPrices();
+  const lq = query.toLowerCase().trim();
+  const updated = results.map((r) => {
+    const entry = pinned[`${lq}::${r.platform.id}`];
+    if (!entry || entry.price <= 0) return r;
+    const price = entry.price;
+    const mrp = entry.mrp && entry.mrp > price ? entry.mrp : price;
+    const discount = mrp > price ? Math.round(((mrp - price) / mrp) * 100) : 0;
+    const deliveryCharge =
+      (r.platform.deliveryThreshold > 0 && price >= r.platform.deliveryThreshold) ||
+      r.platform.deliveryThreshold === 0
+        ? 0
+        : r.platform.avgDelivery;
+    return {
+      ...r,
+      estimatedPrice: price,
+      estimatedMrp: mrp,
+      discount,
+      deliveryCharge,
+      totalCost: price + deliveryCharge,
+      priceVerified: true,
+      priceSource: "user_pinned" as const,
+      badge: "📌 Live Price Pinned",
+    };
+  });
+  return rankResults(updated);
+}
+
 function genId() {
   return Math.random().toString(36).slice(2, 10);
 }
@@ -185,7 +225,8 @@ export default function WiseShopper() {
         body: JSON.stringify({ item: item.normalized, category: item.category }),
       });
       const data = await res.json();
-      const results: SearchResult[] = data.results || [];
+      const rawResults: SearchResult[] = data.results || [];
+      const results = applyPinnedPrices(item.normalized, rawResults);
 
       setItems((prev) =>
         prev.map((i) =>
@@ -325,6 +366,35 @@ export default function WiseShopper() {
       }
       return next;
     });
+  };
+
+  // ── Pin live price seen on a portal ──
+  const handlePinPrice = (itemId: string, platformId: string, price: number, mrp?: number) => {
+    const targetItem = items.find((i) => i.id === itemId);
+    if (!targetItem || !targetItem.results) return;
+
+    const pinned = loadPinnedPrices();
+    pinned[`${targetItem.normalized.toLowerCase().trim()}::${platformId}`] = { price, mrp };
+    try {
+      localStorage.setItem(PINNED_PRICES_KEY, JSON.stringify(pinned));
+    } catch {}
+
+    const updatedResults = applyPinnedPrices(targetItem.normalized, targetItem.results);
+    const updatedItems = items.map((i) =>
+      i.id === itemId ? { ...i, results: updatedResults } : i
+    );
+    setItems(updatedItems);
+
+    const completed = updatedItems
+      .filter((i) => i.status === "done" && i.results && i.results.length > 0)
+      .map((i) => ({ itemName: i.normalized, results: i.results! }));
+    if (completed.length > 0) {
+      const { singlePlatformPlans, bestSplit, savings } = optimizeCart(completed);
+      setCartPlans(singlePlatformPlans);
+      setSplitPlan(bestSplit);
+      setSplitSavings(savings);
+    }
+    showToast(`📌 Pinned live price ₹${price} for ${platformId}`);
   };
 
   // ── Direct Browser CSV Export (Serverless Safe) ──
@@ -478,7 +548,7 @@ export default function WiseShopper() {
           </div>
 
           <div className="demo-notice">
-            ℹ️ <strong>Price &amp; Stock Notice</strong>: <strong>✓ Verified Invoice</strong> prices on DMart Ready come directly from your saved DMart bills. Other store prices are estimates—click &nbsp;<strong>&ldquo;Store Name ↗&rdquo;</strong>&nbsp; to verify live price &amp; stock on the store app.
+            ℹ️ <strong>Verified Pricing Policy</strong>: WiseShopper never guesses or invents prices. <strong>✓ Verified Invoice</strong> prices come from your saved DMart bills; other portals show <strong>Check Live Price ↗</strong> (and you can click <strong>📌 Pin Live Price</strong> to save the exact price you see on Blinkit/Zepto/Amazon for comparison).
           </div>
 
           <ResultsTable
@@ -491,6 +561,7 @@ export default function WiseShopper() {
             onSearchGeneric={searchGenericAlternative}
             onExportCsv={exportCartCsv}
             pincode={location.pincode}
+            onPinPrice={handlePinPrice}
           />
 
           {/* Cart Optimizer Section */}

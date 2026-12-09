@@ -16,6 +16,7 @@ interface ResultsTableProps {
   onSearchGeneric: (genericName: string) => void;
   onExportCsv: () => void;
   pincode: string;
+  onPinPrice?: (itemId: string, platformId: string, price: number, mrp?: number) => void;
 }
 
 const SORT_FIELDS: { field: SortField; label: string; icon: string; defaultDir: "asc" | "desc" }[] = [
@@ -49,6 +50,7 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
   onSearchGeneric,
   onExportCsv,
   pincode,
+  onPinPrice,
 }) => {
   const [sortCriteria, setSortCriteria] = useState<SortCriteria[]>([]);
   const [filterFreeOnly, setFilterFreeOnly] = useState(false);
@@ -60,6 +62,8 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
   const [selectedSubstitute, setSelectedSubstitute] = useState<GenericSubstitute | null>(null);
   const [hoveredCard, setHoveredCard] = useState<{ result: SearchResult; x: number; y: number } | null>(null);
   const [quickDetailResult, setQuickDetailResult] = useState<SearchResult | null>(null);
+  const [pinningKey, setPinningKey] = useState<string | null>(null);
+  const [pinPriceInput, setPinPriceInput] = useState<string>("");
 
   const hoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -342,7 +346,7 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
           {filtered.map((r, idx) => (
             <tr
               key={r.platform.id}
-              className={idx === 0 && sortCriteria.length === 0 ? "best-row" : ""}
+              className={idx === 0 && r.priceVerified && sortCriteria.length === 0 ? "best-row" : ""}
             >
               {/* Platform */}
               <td>
@@ -406,24 +410,159 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
 
                   {/* Price */}
                   <td>
-                    <div className="price-cell">{formatINR(r.estimatedPrice)}</div>
-                    <div className="mrp-strike">MRP {formatINR(r.estimatedMrp)}</div>
-                    {r.priceInsight && (
-                      <div className="sparkline-container" title="Price variation across recent scans">
-                        {r.priceInsight.sparkline.map((val: number, i: number) => (
-                          <div
-                            key={i}
-                            className={`sparkline-bar ${i === r.priceInsight!.sparkline.length - 1 ? "latest" : ""}`}
-                            style={{ height: `${Math.max(12, val)}%` }}
-                          />
-                        ))}
+                    {r.priceVerified ? (
+                      <>
+                        <div className="price-cell">{formatINR(r.estimatedPrice)}</div>
+                        {r.estimatedMrp > r.estimatedPrice && (
+                          <div className="mrp-strike">MRP {formatINR(r.estimatedMrp)}</div>
+                        )}
+                        {r.priceSource === "user_pinned" && onPinPrice && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPinningKey(`${currentItem.id}::${r.platform.id}`);
+                              setPinPriceInput(String(r.estimatedPrice));
+                            }}
+                            style={{
+                              background: "none",
+                              border: "none",
+                              color: "var(--accent-primary)",
+                              fontSize: 11,
+                              cursor: "pointer",
+                              padding: 0,
+                              marginTop: 2,
+                            }}
+                          >
+                            ✏️ Edit pinned price
+                          </button>
+                        )}
+                        {r.priceInsight && (
+                          <div className="sparkline-container" title="Price variation across recent scans">
+                            {r.priceInsight.sparkline.map((val: number, i: number) => (
+                              <div
+                                key={i}
+                                className={`sparkline-bar ${i === r.priceInsight!.sparkline.length - 1 ? "latest" : ""}`}
+                                style={{ height: `${Math.max(12, val)}%` }}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div>
+                        <a
+                          href={r.searchUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{
+                            color: "var(--accent-primary)",
+                            fontWeight: 600,
+                            fontSize: 12.5,
+                            textDecoration: "none",
+                            display: "inline-block",
+                          }}
+                        >
+                          Check Live Price ↗
+                        </a>
+                        <div style={{ fontSize: 10.5, color: "var(--text-muted)", marginTop: 2 }}>
+                          Live site price not scraped
+                        </div>
+                        {onPinPrice && pinningKey !== `${currentItem.id}::${r.platform.id}` && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPinningKey(`${currentItem.id}::${r.platform.id}`);
+                              setPinPriceInput("");
+                            }}
+                            style={{
+                              marginTop: 4,
+                              fontSize: 10.5,
+                              padding: "2px 7px",
+                              borderRadius: 8,
+                              border: "1px solid var(--border-accent)",
+                              background: "rgba(59,130,246,0.08)",
+                              color: "var(--accent-primary)",
+                              cursor: "pointer",
+                              fontWeight: 600,
+                            }}
+                          >
+                            📌 Pin Live Price
+                          </button>
+                        )}
                       </div>
+                    )}
+                    {onPinPrice && pinningKey === `${currentItem.id}::${r.platform.id}` && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const val = Number(pinPriceInput);
+                          if (val > 0) {
+                            onPinPrice(currentItem.id, r.platform.id, val);
+                            setPinningKey(null);
+                            setPinPriceInput("");
+                          }
+                        }}
+                        style={{ display: "flex", gap: 4, alignItems: "center", marginTop: 6 }}
+                      >
+                        <input
+                          type="number"
+                          min="1"
+                          step="any"
+                          placeholder="₹ Price"
+                          value={pinPriceInput}
+                          onChange={(e) => setPinPriceInput(e.target.value)}
+                          autoFocus
+                          style={{
+                            width: 72,
+                            padding: "3px 6px",
+                            fontSize: 12,
+                            borderRadius: 6,
+                            border: "1px solid var(--border-accent)",
+                            background: "var(--bg-primary)",
+                            color: "var(--text-primary)",
+                          }}
+                        />
+                        <button
+                          type="submit"
+                          style={{
+                            padding: "3px 7px",
+                            fontSize: 11,
+                            borderRadius: 6,
+                            border: "none",
+                            background: "#22c55e",
+                            color: "#fff",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPinningKey(null)}
+                          style={{
+                            padding: "3px 6px",
+                            fontSize: 11,
+                            borderRadius: 6,
+                            border: "1px solid var(--border)",
+                            background: "transparent",
+                            color: "var(--text-muted)",
+                            cursor: "pointer",
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </form>
                     )}
                   </td>
 
                   {/* Discount */}
                   <td>
-                    <span className="discount-pct">-{r.discount}%</span>
+                    {r.priceVerified ? (
+                      <span className="discount-pct">-{r.discount}%</span>
+                    ) : (
+                      <span style={{ color: "var(--text-muted)" }}>—</span>
+                    )}
                   </td>
 
                   {/* Delivery */}
@@ -436,7 +575,15 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
                   </td>
 
                   {/* Total */}
-                  <td className="total-cell">{formatINR(r.totalCost)}</td>
+                  <td className="total-cell">
+                    {r.priceVerified ? (
+                      formatINR(r.totalCost)
+                    ) : (
+                      <span style={{ color: "var(--text-muted)", fontSize: 12, fontWeight: 500 }}>
+                        Verify on site
+                      </span>
+                    )}
+                  </td>
 
                   {/* Rating & Reviews */}
                   <td>
@@ -576,23 +723,33 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
           <div style={{ background: "rgba(0,0,0,0.2)", borderRadius: 10, padding: "10px 12px", marginBottom: 12 }}>
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
               <span style={{ color: "var(--text-muted)" }}>Item Price:</span>
-              <strong style={{ fontSize: 15, color: "#22c55e" }}>{formatINR(hoveredCard.result.estimatedPrice)}</strong>
+              {hoveredCard.result.priceVerified ? (
+                <strong style={{ fontSize: 15, color: "#22c55e" }}>{formatINR(hoveredCard.result.estimatedPrice)}</strong>
+              ) : (
+                <span style={{ color: "#fbbf24", fontWeight: 600 }}>Check on {hoveredCard.result.platform.name} ↗</span>
+              )}
             </div>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-              <span style={{ color: "var(--text-muted)" }}>MRP:</span>
-              <span style={{ textDecoration: "line-through", color: "var(--text-muted)" }}>{formatINR(hoveredCard.result.estimatedMrp)}</span>
-            </div>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-              <span style={{ color: "var(--text-muted)" }}>Discount:</span>
-              <span style={{ color: "#38bdf8", fontWeight: 600 }}>{hoveredCard.result.discount}% OFF</span>
-            </div>
+            {hoveredCard.result.priceVerified && (
+              <>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                  <span style={{ color: "var(--text-muted)" }}>MRP:</span>
+                  <span style={{ textDecoration: "line-through", color: "var(--text-muted)" }}>{formatINR(hoveredCard.result.estimatedMrp)}</span>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                  <span style={{ color: "var(--text-muted)" }}>Discount:</span>
+                  <span style={{ color: "#38bdf8", fontWeight: 600 }}>{hoveredCard.result.discount}% OFF</span>
+                </div>
+              </>
+            )}
             <div style={{ display: "flex", justifyContent: "space-between", borderTop: "1px solid rgba(255,255,255,0.1)", paddingTop: 6, marginTop: 4 }}>
               <span>Delivery Fee ({pincode}):</span>
               <strong>{hoveredCard.result.deliveryCharge === 0 ? "FREE" : formatINR(hoveredCard.result.deliveryCharge)}</strong>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", marginTop: 4 }}>
               <strong>Total Delivered:</strong>
-              <strong style={{ fontSize: 16, color: "#22c55e" }}>{formatINR(hoveredCard.result.totalCost)}</strong>
+              <strong style={{ fontSize: 16, color: hoveredCard.result.priceVerified ? "#22c55e" : "var(--text-muted)" }}>
+                {hoveredCard.result.priceVerified ? formatINR(hoveredCard.result.totalCost) : "Verify live"}
+              </strong>
             </div>
           </div>
 
@@ -685,12 +842,20 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 16 }}>
               <div style={{ padding: 12, background: "rgba(0,0,0,0.15)", borderRadius: 10 }}>
                 <div style={{ fontSize: 11, color: "var(--text-muted)" }}>Item Price</div>
-                <div style={{ fontSize: 18, fontWeight: 700, color: "#22c55e" }}>
-                  {formatINR(quickDetailResult.estimatedPrice)}
-                </div>
-                <div style={{ fontSize: 11, color: "var(--text-muted)", textDecoration: "line-through" }}>
-                  MRP {formatINR(quickDetailResult.estimatedMrp)} ({quickDetailResult.discount}% off)
-                </div>
+                {quickDetailResult.priceVerified ? (
+                  <>
+                    <div style={{ fontSize: 18, fontWeight: 700, color: "#22c55e" }}>
+                      {formatINR(quickDetailResult.estimatedPrice)}
+                    </div>
+                    <div style={{ fontSize: 11, color: "var(--text-muted)", textDecoration: "line-through" }}>
+                      MRP {formatINR(quickDetailResult.estimatedMrp)} ({quickDetailResult.discount}% off)
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "#fbbf24", marginTop: 4 }}>
+                    Verify on {quickDetailResult.platform.name} ↗
+                  </div>
+                )}
               </div>
 
               <div style={{ padding: 12, background: "rgba(0,0,0,0.15)", borderRadius: 10 }}>
@@ -706,8 +871,8 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
 
             <div style={{ padding: "12px 14px", background: "rgba(34,197,94,0.08)", border: "1px solid rgba(34,197,94,0.2)", borderRadius: 12, marginBottom: 16, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <span style={{ fontWeight: 600 }}>Total Payable:</span>
-              <span style={{ fontSize: 20, fontWeight: 800, color: "#22c55e" }}>
-                {formatINR(quickDetailResult.totalCost)}
+              <span style={{ fontSize: 20, fontWeight: 800, color: quickDetailResult.priceVerified ? "#22c55e" : "var(--text-muted)" }}>
+                {quickDetailResult.priceVerified ? formatINR(quickDetailResult.totalCost) : "Check Live Site"}
               </span>
             </div>
 

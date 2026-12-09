@@ -65,7 +65,8 @@ export interface SearchResult {
     sparkline: number[];
   };
   aiSummary?: string;
-  priceSource?: "verified_invoice" | "estimated";
+  priceVerified: boolean;
+  priceSource: "verified_invoice" | "user_pinned" | "unverified";
 }
 
 const platforms: Platform[] = platformsData as Platform[];
@@ -281,17 +282,7 @@ export async function getAllSearchResults(
       ? detectProductCategory(normalizedQuery)
       : category;
 
-  // If a Gemini API key is present, try real fetch first
-  if (USE_REAL_DATA) {
-    try {
-      const real = await fetchRealResults(normalizedQuery, effectiveCategory, cartValue);
-      if (real && real.length) return real;
-    } catch (e) {
-      console.warn("Real data fetch failed, falling back to demo mode:", e);
-    }
-  }
-
-  // Deterministic & invoice-anchored pricing (no random stock/price discrepancies)
+  // Never invent or guess prices: only report verified invoice prices; all other portals show "Check Live Price" until verified/pinned.
   const relevantPlatforms = getCategoryPlatforms(effectiveCategory);
   const { form, warning } = detectProductForm(normalizedQuery);
   const verifiedDmart = findVerifiedDMartInvoiceMatch(normalizedQuery);
@@ -300,36 +291,27 @@ export async function getAllSearchResults(
     const h1 = deterministicHash(normalizedQuery.toLowerCase() + "::" + platform.id);
     const h2 = deterministicHash(platform.id + "::" + normalizedQuery.toLowerCase());
 
-    let mrp: number;
-    let price: number;
-    let priceSource: "verified_invoice" | "estimated" = "estimated";
+    const isVerifiedInvoice = Boolean(verifiedDmart && platform.id === "dmart");
+    const price = isVerifiedInvoice && verifiedDmart ? verifiedDmart.price : 0;
+    const mrp = isVerifiedInvoice && verifiedDmart ? verifiedDmart.mrp : 0;
+    const priceVerified = isVerifiedInvoice;
+    const priceSource: "verified_invoice" | "user_pinned" | "unverified" = isVerifiedInvoice
+      ? "verified_invoice"
+      : "unverified";
 
-    if (verifiedDmart && platform.id === "dmart") {
-      price = verifiedDmart.price;
-      mrp = verifiedDmart.mrp;
-      priceSource = "verified_invoice";
-    } else {
-      const anchor = verifiedDmart ? verifiedDmart.mrp : simulatePrice(normalizedQuery, effectiveCategory);
-      mrp = verifiedDmart ? verifiedDmart.mrp : Math.round(anchor * (1.1 + h1 * 0.15));
-      // Platform-realistic discount spread (no wild random spikes)
-      const factor = verifiedDmart
-        ? Math.min(0.98, Math.max(0.72, (verifiedDmart.price / verifiedDmart.mrp) + (h1 - 0.5) * 0.12))
-        : 0.85 + h1 * 0.13;
-      price = Math.max(1, Math.round(mrp * factor));
-    }
-
-    const discountPct = Math.max(0, Math.round(((mrp - price) / mrp) * 100));
+    const discountPct =
+      priceVerified && mrp > 0 ? Math.max(0, Math.round(((mrp - price) / mrp) * 100)) : 0;
 
     const deliveryCharge =
-      cartValue >= platform.deliveryThreshold && platform.deliveryThreshold > 0
+      priceVerified && cartValue >= platform.deliveryThreshold && platform.deliveryThreshold > 0
         ? 0
-        : price >= platform.deliveryThreshold && platform.deliveryThreshold > 0
+        : priceVerified && price >= platform.deliveryThreshold && platform.deliveryThreshold > 0
         ? 0
         : platform.deliveryThreshold === 0
         ? 0
         : platform.avgDelivery;
 
-    const total = price + deliveryCharge;
+    const total = priceVerified ? price + deliveryCharge : 0;
     const rating = parseFloat((4.0 + h2 * 0.8).toFixed(1));
     const reviewCount = Math.floor(h1 * 3500) + 250;
     const positiveReviews = Math.floor(78 + h2 * 18);
@@ -346,12 +328,13 @@ export async function getAllSearchResults(
       reviewCount,
       positiveReviews,
       inStock: true,
+      priceVerified,
       priceSource,
       badge: priceSource === "verified_invoice" ? "✓ Verified Invoice" : undefined,
       imageUrl: buildImageUrl(normalizedQuery, platform.id),
       productForm: form,
       productFormWarning: warning,
-      priceInsight: generateMockPriceInsight(total),
+      priceInsight: priceVerified ? generateMockPriceInsight(total) : undefined,
     };
   });
 }
@@ -412,21 +395,32 @@ export function rankResults(results: SearchResult[]): SearchResult[] {
   if (!results || results.length === 0) return [];
 
   const sorted = [...results].sort((a, b) => {
-    const costDiff = a.totalCost - b.totalCost;
-    if (Math.abs(costDiff) < 5) return b.rating - a.rating;
-    return costDiff;
+    if (a.priceVerified !== b.priceVerified) {
+      return a.priceVerified ? -1 : 1;
+    }
+    if (a.priceVerified && b.priceVerified) {
+      const costDiff = a.totalCost - b.totalCost;
+      if (Math.abs(costDiff) < 5) return b.rating - a.rating;
+      return costDiff;
+    }
+    return b.rating - a.rating;
   });
 
-  sorted[0].badge = "🏆 Best Value";
+  if (sorted[0]?.priceVerified) {
+    sorted[0].badge = sorted[0].priceSource === "verified_invoice"
+      ? "✓ Verified Invoice • Best"
+      : "🏆 Best Value";
+  }
+
   const fastest = [...results].sort((a, b) =>
     a.platform.deliveryDays.localeCompare(b.platform.deliveryDays)
   )[0];
-  if (fastest && fastest.platform.id !== sorted[0].platform.id) {
+  if (fastest && (!sorted[0]?.priceVerified || fastest.platform.id !== sorted[0].platform.id)) {
     const fi = sorted.findIndex((r) => r.platform.id === fastest.platform.id);
-    if (fi !== -1) sorted[fi].badge = "⚡ Fastest";
+    if (fi !== -1 && !sorted[fi].badge) sorted[fi].badge = "⚡ Fastest";
   }
   const bestRated = [...sorted].sort((a, b) => b.rating - a.rating)[0];
-  if (bestRated && bestRated.platform.id !== sorted[0].platform.id) {
+  if (bestRated && (!sorted[0]?.priceVerified || bestRated.platform.id !== sorted[0].platform.id)) {
     const ri = sorted.findIndex((r) => r.platform.id === bestRated.platform.id);
     if (ri !== -1 && !sorted[ri].badge) sorted[ri].badge = "⭐ Best Rated";
   }
@@ -447,6 +441,9 @@ export function multiSort(results: SearchResult[], criteria: SortCriteria[]): Se
   if (!criteria.length) return results;
   return [...results].sort((a, b) => {
     for (const { field, dir } of criteria) {
+      if ((field === "price" || field === "total" || field === "discount") && a.priceVerified !== b.priceVerified) {
+        return a.priceVerified ? -1 : 1;
+      }
       let va = 0, vb = 0;
       switch (field) {
         case "price":         va = a.estimatedPrice; vb = b.estimatedPrice; break;

@@ -42,7 +42,7 @@ export function optimizeCart(cartItems: CartItem[]): {
   // 1. Single platform plans: calculate if all items were bought on one platform
   const singlePlatformPlans: BundlePlan[] = [];
   const allPlatforms = new Set(
-    cartItems.flatMap((ci) => ci.results.map((r) => r.platform.id))
+    cartItems.flatMap((ci) => ci.results.filter((r) => r.priceVerified && r.estimatedPrice > 0).map((r) => r.platform.id))
   );
 
   allPlatforms.forEach((pid) => {
@@ -51,7 +51,7 @@ export function optimizeCart(cartItems: CartItem[]): {
     let allAvailable = true;
 
     cartItems.forEach((ci) => {
-      const result = ci.results.find((r) => r.platform.id === pid);
+      const result = ci.results.find((r) => r.platform.id === pid && r.priceVerified && r.estimatedPrice > 0);
       if (!result) { allAvailable = false; return; }
       platformResults.push({ itemName: ci.itemName, result });
       subtotal += result.estimatedPrice;
@@ -89,7 +89,7 @@ export function optimizeCart(cartItems: CartItem[]): {
   // 2. Best split: pick the cheapest option for each item across platforms
   const bestSplitItems: Array<{ itemName: string; result: SearchResult }> = [];
   cartItems.forEach((ci) => {
-    const best = [...ci.results].sort((a, b) => a.totalCost - b.totalCost)[0];
+    const best = [...ci.results.filter((r) => r.priceVerified && r.estimatedPrice > 0)].sort((a, b) => a.totalCost - b.totalCost)[0];
     if (best) bestSplitItems.push({ itemName: ci.itemName, result: best });
   });
 

@@ -284,36 +284,21 @@ export async function getAllSearchResults(
       ? detectProductCategory(normalizedQuery)
       : category;
 
-  // Never invent or guess prices: only report verified invoice prices; all other portals show "Check Live Price" until verified/pinned.
+  // Never invent or substitute historical prices as live prices: all portals start unverified until live-scraped or user-pinned.
   const relevantPlatforms = getCategoryPlatforms(effectiveCategory);
   const { form, warning } = detectProductForm(normalizedQuery);
-  const verifiedDmart = findVerifiedDMartInvoiceMatch(normalizedQuery);
 
   return relevantPlatforms.map((platform) => {
     const h1 = deterministicHash(normalizedQuery.toLowerCase() + "::" + platform.id);
     const h2 = deterministicHash(platform.id + "::" + normalizedQuery.toLowerCase());
 
-    const isVerifiedInvoice = Boolean(verifiedDmart && platform.id === "dmart");
-    const price = isVerifiedInvoice && verifiedDmart ? verifiedDmart.price : 0;
-    const mrp = isVerifiedInvoice && verifiedDmart ? verifiedDmart.mrp : 0;
-    const priceVerified = isVerifiedInvoice;
-    const priceSource: "verified_invoice" | "user_pinned" | "unverified" = isVerifiedInvoice
-      ? "verified_invoice"
-      : "unverified";
-
-    const discountPct =
-      priceVerified && mrp > 0 ? Math.max(0, Math.round(((mrp - price) / mrp) * 100)) : 0;
-
-    const deliveryCharge =
-      priceVerified && cartValue >= platform.deliveryThreshold && platform.deliveryThreshold > 0
-        ? 0
-        : priceVerified && price >= platform.deliveryThreshold && platform.deliveryThreshold > 0
-        ? 0
-        : platform.deliveryThreshold === 0
-        ? 0
-        : platform.avgDelivery;
-
-    const total = priceVerified ? price + deliveryCharge : 0;
+    const price = 0;
+    const mrp = 0;
+    const priceVerified = false;
+    const priceSource = "unverified" as const;
+    const discountPct = 0;
+    const deliveryCharge = platform.deliveryThreshold === 0 ? 0 : platform.avgDelivery;
+    const total = 0;
     const rating = parseFloat((4.0 + h2 * 0.8).toFixed(1));
     const reviewCount = Math.floor(h1 * 3500) + 250;
     const positiveReviews = Math.floor(78 + h2 * 18);
@@ -332,7 +317,7 @@ export async function getAllSearchResults(
       inStock: true,
       priceVerified,
       priceSource,
-      badge: priceSource === "verified_invoice" ? "✓ Verified Invoice" : undefined,
+      badge: undefined,
       imageUrl: buildImageUrl(normalizedQuery, platform.id),
       productForm: form,
       productFormWarning: warning,

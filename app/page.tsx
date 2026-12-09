@@ -625,7 +625,7 @@ export default function WiseShopper() {
               <div className="results-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <span>📊 Multi-Platform Price Comparison</span>
                 <span style={{ fontSize: 12, padding: "2px 8px", background: "rgba(34,197,94,0.15)", color: "#22c55e", border: "1px solid rgba(34,197,94,0.4)", borderRadius: 12, fontWeight: 700 }}>
-                  v2.4.0
+                  v2.4.1
                 </span>
               </div>
               <div className="results-subtitle">

@@ -56,12 +56,12 @@ async function scrapeSingleTab(
   try {
     await page.goto(target.searchUrl, { waitUntil: "domcontentloaded", timeout: 15000 });
     await page
-      .waitForFunction(() => (document.body?.innerText || "").includes("₹"), { timeout: 5500 })
+      .waitForFunction(() => /₹\s*[1-9]\d*/.test(document.body?.innerText || ""), { timeout: 7500 })
       .catch(() => {});
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(1200);
 
     const extracted = await page.evaluate((rawQuery: string) => {
-      const bodyText = (document.body?.innerText || "").slice(0, 15000);
+      const bodyText = (document.body?.innerText || "").slice(0, 20000);
       const lowerBody = bodyText.toLowerCase();
 
       if (
@@ -79,7 +79,7 @@ async function scrapeSingleTab(
         .split(/\s+/)
         .filter((t) => t.length >= 2 && !["gm", "kg", "ml", "pack", "the", "and"].includes(t));
 
-      // Collect candidate product containers
+      // Collect candidate product containers (structured selectors + fallback tight div cards)
       const selectors = [
         "[data-testid*='product']",
         "[data-component-type='s-search-result']",
@@ -101,17 +101,34 @@ async function scrapeSingleTab(
         document.querySelectorAll<HTMLElement>(sel).forEach((el) => {
           if (seen.has(el)) return;
           const txt = el.innerText || "";
-          if (txt.length >= 15 && txt.length <= 750 && /₹\s*\d+/.test(txt)) {
+          if (txt.length >= 15 && txt.length <= 750 && /₹\s*[1-9]\d*/.test(txt)) {
             seen.add(el);
             candidates.push(el);
           }
         });
-        if (candidates.length >= 25) break;
+        if (candidates.length >= 30) break;
       }
 
-      // Score candidates by strict whole-word query token overlap
+      // Fallback for React/SPA grids (Blinkit, DMart, Zepto) that use plain <div> cards
+      if (candidates.length < 8) {
+        document.querySelectorAll<HTMLElement>("div").forEach((el) => {
+          if (seen.has(el) || candidates.length >= 60) return;
+          const txt = el.innerText || "";
+          if (txt.length >= 18 && txt.length <= 420 && /₹\s*[1-9]\d*/.test(txt) && txt.includes("\n")) {
+            // Avoid huge wrapper containers that hold multiple product cards
+            const rupeeCount = (txt.match(/₹\s*[1-9]\d*/g) || []).length;
+            if (rupeeCount <= 4) {
+              seen.add(el);
+              candidates.push(el);
+            }
+          }
+        });
+      }
+
+      // Score candidates by strict whole-word query token overlap (prefer tightest matching card)
       let bestCard: HTMLElement | null = null;
       let bestScore = 0;
+      let bestLen = Infinity;
 
       for (const el of candidates) {
         const txt = (el.innerText || "").toLowerCase();
@@ -125,8 +142,9 @@ async function scrapeSingleTab(
         const score = tokens.length > 0 ? hits / tokens.length : 0;
         const hasFirstToken =
           tokens.length > 0 && new RegExp(`\\b${tokens[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(txt);
-        if (score > bestScore && hasFirstToken && hits >= tokens.length) {
+        if (hasFirstToken && hits >= tokens.length && (score > bestScore || (score === bestScore && txt.length < bestLen))) {
           bestScore = score;
+          bestLen = txt.length;
           bestCard = el;
         }
       }
@@ -141,11 +159,11 @@ async function scrapeSingleTab(
         .map((l) => l.trim())
         .filter(Boolean);
 
-      // Extract selling price & MRP cleanly (skip unit prices like ₹45/100g, delivery fees, cashback)
+      // Extract selling price & MRP cleanly (skip unit prices, savings/off lines, delivery fees, cashback)
       let sellingPrice = 0;
       let mrpPrice = 0;
       for (const line of lines) {
-        if (/delivery|shipping|free above|min order|cashback/i.test(line)) continue;
+        if (/delivery|shipping|free above|min order|cashback|\boff\b|^\s*save\b/i.test(line)) continue;
         // Strip unit price segments like "(₹45/100 g)" or "₹45 / 100g"
         const cleanedLine = line.replace(/\(?\s*₹\s*[\d,]+(?:\.\d+)?\s*\/\s*[^)\n]+/gi, "");
         const matches = [...cleanedLine.matchAll(/₹\s*([\d,]+(?:\.\d{1,2})?)/g)];

@@ -5,7 +5,7 @@
     "logo": "🛒",
     "color": "#FF9900",
     "baseUrl": "https://www.amazon.in",
-    "searchUrl": "https://www.amazon.in/s?k={query}&i=hpc&rh=n%3A1571271031",
+    "searchUrl": "https://www.amazon.in/s?k={query}",
     "categories": [
       "medicines",
       "grocery",

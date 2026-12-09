@@ -3,6 +3,7 @@
 
 import Papa from "papaparse";
 import { format } from "date-fns";
+import { getSeedDMartRecords } from "@/data/dmart-seed";
 
 export interface PurchaseRecord {
   id: string;
@@ -26,8 +27,9 @@ export interface PurchaseRecord {
 }
 
 const STORAGE_KEY = "wiseshopper_history";
+const SEED_FLAG_KEY = "wiseshopper_dmart_seed_v1";
 
-export function loadHistory(): PurchaseRecord[] {
+function parseStoredHistory(): PurchaseRecord[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -37,10 +39,42 @@ export function loadHistory(): PurchaseRecord[] {
       dynamicTyping: true,
       skipEmptyLines: true,
     });
-    return parsed.data || [];
+    return (parsed.data || []).map((r) => ({
+      ...r,
+      orderId: r.orderId ? String(r.orderId) : undefined,
+      pincode: r.pincode ? String(r.pincode) : "",
+    }));
   } catch {
     return [];
   }
+}
+
+export function loadHistory(): PurchaseRecord[] {
+  if (typeof window === "undefined") return [];
+  let records = parseStoredHistory();
+  try {
+    if (!localStorage.getItem(SEED_FLAG_KEY)) {
+      const seed = getSeedDMartRecords();
+      const seen = new Set(
+        records.map((r) => buildDedupeKey(r.platform, r.item, r.date, r.total, r.orderId))
+      );
+      const toAdd = seed.filter(
+        (s) => !seen.has(buildDedupeKey(s.platform, s.item, s.date, s.total, s.orderId))
+      );
+      records = [...records, ...toAdd];
+      saveHistory(records);
+      localStorage.setItem(SEED_FLAG_KEY, "1");
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+  return records;
+}
+
+export function restoreDMartSeed(): PurchaseRecord[] {
+  if (typeof window === "undefined") return [];
+  localStorage.removeItem(SEED_FLAG_KEY);
+  return loadHistory();
 }
 
 export function saveHistory(records: PurchaseRecord[]): void {
@@ -104,7 +138,7 @@ function buildDedupeKey(
   const normItem = (item || "").toLowerCase().replace(/\s+/g, " ").trim();
   const normPlatform = (platform || "").toLowerCase().trim();
   if (orderId) {
-    return `${normPlatform}::${orderId.toLowerCase().trim()}::${normItem}`;
+    return `${normPlatform}::${String(orderId).toLowerCase().trim()}::${normItem}`;
   }
   const day = (date || "").slice(0, 10);
   return `${normPlatform}::${day}::${normItem}::${Math.round(total || 0)}`;
@@ -120,21 +154,32 @@ export function clearHistory(): void {
   saveHistory([]);
 }
 
-export function getSavedDMartItems(limit = 12): PurchaseRecord[] {
+export function getSavedDMartItems(limit = 16): PurchaseRecord[] {
   const history = loadHistory();
   const dmartRecords = history.filter((r) =>
     (r.platform || "").toLowerCase().includes("dmart")
   );
   const source = dmartRecords.length > 0 ? dmartRecords : history;
 
-  const uniqueMap = new Map<string, PurchaseRecord>();
+  // Count frequency and keep most recent record per item
+  const statsMap = new Map<string, { rec: PurchaseRecord; count: number }>();
   for (const rec of source) {
     const key = rec.item.toLowerCase().trim();
-    if (!uniqueMap.has(key)) {
-      uniqueMap.set(key, rec);
+    const existing = statsMap.get(key);
+    if (!existing) {
+      statsMap.set(key, { rec, count: 1 });
+    } else {
+      existing.count += 1;
+      if (rec.date > existing.rec.date) {
+        existing.rec = rec;
+      }
     }
   }
-  return Array.from(uniqueMap.values()).slice(0, limit);
+
+  return Array.from(statsMap.values())
+    .sort((a, b) => b.count - a.count || b.rec.date.localeCompare(a.rec.date))
+    .slice(0, limit)
+    .map((entry) => entry.rec);
 }
 
 export function wasItemPurchasedBefore(itemName: string): PurchaseRecord | null {
@@ -142,14 +187,16 @@ export function wasItemPurchasedBefore(itemName: string): PurchaseRecord | null 
   const lq = itemName.toLowerCase().trim();
   if (!lq) return null;
 
-  // 1. Direct substring match
-  const direct = history.find((r) => {
+  // 1. Direct substring match (prefer most recent)
+  const directMatches = history.filter((r) => {
     const ri = (r.item || "").toLowerCase().trim();
     return ri.includes(lq) || lq.includes(ri);
   });
-  if (direct) return direct;
+  if (directMatches.length > 0) {
+    return directMatches.sort((a, b) => b.date.localeCompare(a.date))[0];
+  }
 
-  // 2. Token overlap match (e.g. "Aashirvaad Atta" matches "Aashirvaad Shudh Chakki Atta 5kg")
+  // 2. Token overlap match (e.g. "Tata Salt" or "Saffola Active Oil" matches "Saffola Active Oil 846 G")
   const queryTokens = lq
     .replace(/[^a-z0-9\s]/g, " ")
     .split(/\s+/)
@@ -164,7 +211,7 @@ export function wasItemPurchasedBefore(itemName: string): PurchaseRecord | null 
     const ri = (r.item || "").toLowerCase();
     const matched = queryTokens.filter((t) => ri.includes(t)).length;
     const ratio = matched / queryTokens.length;
-    if (matched >= 2 && ratio >= 0.6 && ratio > bestScore) {
+    if (matched >= 2 && ratio >= 0.6 && (ratio > bestScore || (ratio === bestScore && bestMatch && r.date > bestMatch.date))) {
       bestScore = ratio;
       bestMatch = r;
     }

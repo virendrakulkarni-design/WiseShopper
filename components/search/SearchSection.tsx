@@ -93,6 +93,22 @@ const AUTOCOMPLETE_CATALOG: Array<{ name: string; icon: string }> = [
   { name: "Parachute 100% Pure Coconut Oil 600ml", icon: "🥥" },
 ];
 
+function editDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  const dp = Array.from({ length: m + 1 }, (_, i) => i);
+  for (let j = 1; j <= n; j++) {
+    let prev = dp[0];
+    dp[0] = j;
+    for (let i = 1; i <= m; i++) {
+      const tmp = dp[i];
+      dp[i] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[i], dp[i - 1]);
+      prev = tmp;
+    }
+  }
+  return dp[m];
+}
+
 function fuzzyMatchScore(query: string, candidate: string): number {
   const q = correctProductTypos(query).toLowerCase().trim();
   const c = candidate.toLowerCase();
@@ -104,22 +120,21 @@ function fuzzyMatchScore(query: string, candidate: string): number {
   const qTokens = q.split(/\s+/).filter((t) => t.length >= 2);
   if (qTokens.length === 0) return 0;
 
+  const cWords = c.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
   let tokenHits = 0;
+
   for (const tok of qTokens) {
     if (c.includes(tok)) {
       tokenHits += 1;
     } else {
-      // Subsequence / dropped-letter tolerance (e.g. "orho" -> "ortho", "whiper" -> "wiper")
-      const cWords = c.split(/\s+/);
+      const maxDist = tok.length <= 4 ? 1 : tok.length <= 7 ? 2 : 3;
       const hasCloseWord = cWords.some((w) => {
-        if (Math.abs(w.length - tok.length) > 3) return false;
-        let qi = 0;
-        for (let wi = 0; wi < w.length && qi < tok.length; wi++) {
-          if (w[wi] === tok[qi]) qi++;
+        if (w.startsWith(tok.slice(0, 3)) && tok.length >= 4 && Math.abs(w.length - tok.length) <= 3) {
+          return editDistance(tok, w.slice(0, Math.max(tok.length, w.length))) <= maxDist + 1;
         }
-        return qi >= Math.max(2, tok.length - 1);
+        return Math.abs(w.length - tok.length) <= maxDist && editDistance(tok, w) <= maxDist;
       });
-      if (hasCloseWord) tokenHits += 0.75;
+      if (hasCloseWord) tokenHits += 0.8;
     }
   }
 

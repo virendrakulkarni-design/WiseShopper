@@ -105,7 +105,7 @@ export default function WiseShopper() {
 
   useEffect(() => {
     setHistory(loadHistory());
-    setRecommendedOrders(getRecommendedReorderItems(250));
+    setRecommendedOrders(getRecommendedReorderItems(1000));
     setStats(getTotalSavings());
     setLocationState(getSavedLocation());
 
@@ -562,14 +562,14 @@ export default function WiseShopper() {
   // ── Record a purchase ──
   const handleOrdersSynced = (updatedHistory: PurchaseRecord[]) => {
     setHistory(updatedHistory);
-    setRecommendedOrders(getRecommendedReorderItems(250));
+    setRecommendedOrders(getRecommendedReorderItems(1000));
     setStats(getTotalSavings());
   };
 
   const handleDeleteHistoryRecord = (id: string) => {
     const updated = deletePurchase(id);
     setHistory(updated);
-    setRecommendedOrders(getRecommendedReorderItems(250));
+    setRecommendedOrders(getRecommendedReorderItems(1000));
     setStats(getTotalSavings());
     showToast("🗑️ Removed record from saved history");
   };
@@ -592,7 +592,7 @@ export default function WiseShopper() {
       payment_method: "UPI",
     });
     setHistory(loadHistory());
-    setRecommendedOrders(getRecommendedReorderItems(250));
+    setRecommendedOrders(getRecommendedReorderItems(1000));
     setStats(getTotalSavings());
     showToast(`✅ Purchase recorded! Saved ₹${result.estimatedMrp - result.estimatedPrice} on ${item.normalized}`);
   };

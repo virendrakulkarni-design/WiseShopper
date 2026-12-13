@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { detectLanguage, normalizeToEnglish } from "@/lib/language-detector";
 import { rankResults, SearchResult } from "@/lib/search-engine";
 import { optimizeCart, BundlePlan } from "@/lib/price-optimizer";
@@ -91,6 +91,7 @@ export default function WiseShopper() {
   const [showOrderSync, setShowOrderSync] = useState(false);
   const [syncInitialPlatform, setSyncInitialPlatform] = useState<OrderPlatform>("amazon");
   const [recommendedOrders, setRecommendedOrders] = useState<RecommendedOrderItem[]>([]);
+  const autoScrapedIdsRef = useRef<Set<string>>(new Set());
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -396,10 +397,14 @@ export default function WiseShopper() {
   };
 
   // ── Fetch live prices & offers via local Chrome/Edge tabs (when running on PC) ──
-  const handleFetchLiveLocal = async () => {
-    const targetItem = items.find((i) => i.id === activeItemId) || items.find((i) => i.status === "done");
+  const handleFetchLiveLocal = useCallback(async (explicitTarget?: ShoppingItem) => {
+    const targetItem =
+      explicitTarget ||
+      items.find((i) => i.id === activeItemId) ||
+      items.find((i) => i.status === "done");
     if (!targetItem || !targetItem.results || targetItem.results.length === 0) return;
 
+    autoScrapedIdsRef.current.add(targetItem.id);
     setIsLiveScraping(true);
     try {
       const res = await fetch("/api/local-scrape", {
@@ -464,20 +469,21 @@ export default function WiseShopper() {
         })
       );
 
-      const updatedItems = items.map((i) =>
-        i.id === targetItem.id ? { ...i, results: updatedResults } : i
-      );
-      setItems(updatedItems);
-
-      const completed = updatedItems
-        .filter((i) => i.status === "done" && i.results && i.results.length > 0)
-        .map((i) => ({ itemName: i.normalized, results: i.results! }));
-      if (completed.length > 0) {
-        const { singlePlatformPlans, bestSplit, savings } = optimizeCart(completed);
-        setCartPlans(singlePlatformPlans);
-        setSplitPlan(bestSplit);
-        setSplitSavings(savings);
-      }
+      setItems((prev) => {
+        const updatedItems = prev.map((i) =>
+          i.id === targetItem.id ? { ...i, results: updatedResults } : i
+        );
+        const completed = updatedItems
+          .filter((i) => i.status === "done" && i.results && i.results.length > 0)
+          .map((i) => ({ itemName: i.normalized, results: i.results! }));
+        if (completed.length > 0) {
+          const { singlePlatformPlans, bestSplit, savings } = optimizeCart(completed);
+          setCartPlans(singlePlatformPlans);
+          setSplitPlan(bestSplit);
+          setSplitSavings(savings);
+        }
+        return updatedItems;
+      });
 
       if (successCount > 0) {
         showToast(`⚡ Scraped live prices from ${successCount}/${targetItem.results.length} stores (tabs closed)`);
@@ -489,7 +495,27 @@ export default function WiseShopper() {
     } finally {
       setIsLiveScraping(false);
     }
-  };
+  }, [items, activeItemId, location.pincode]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const isLocal =
+      window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+    if (!isLocal || view !== "results" || isLiveScraping || isSearchingAll) return;
+
+    const active =
+      items.find((i) => i.id === activeItemId) || items.find((i) => i.status === "done");
+    if (
+      active &&
+      active.status === "done" &&
+      active.results &&
+      active.results.length > 0 &&
+      !autoScrapedIdsRef.current.has(active.id) &&
+      !active.results.some((r) => r.priceSource === "live_scraped")
+    ) {
+      handleFetchLiveLocal(active);
+    }
+  }, [view, activeItemId, items, isLiveScraping, isSearchingAll, handleFetchLiveLocal]);
 
   // ── Pin live price seen on a portal ──
   const handlePinPrice = (itemId: string, platformId: string, price: number, mrp?: number) => {
@@ -665,7 +691,7 @@ export default function WiseShopper() {
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <button
                 className="btn-primary"
-                onClick={handleFetchLiveLocal}
+                onClick={() => handleFetchLiveLocal()}
                 disabled={isLiveScraping || isSearchingAll}
                 title="Opens background Chrome/Edge tabs on your PC, scrapes live prices & offers, and closes tabs automatically"
                 style={{ padding: "8px 14px", fontSize: 13 }}

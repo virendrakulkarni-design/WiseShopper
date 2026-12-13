@@ -47,12 +47,14 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  let body: { platform?: OrderPlatform } = {};
+  let body: { platform?: OrderPlatform; maxPages?: number } = {};
   try {
     body = await req.json();
   } catch {
     body = {};
   }
+
+  const maxPages = Math.min(10, Math.max(1, Number(body.maxPages) || 5));
 
   const platform: OrderPlatform =
     body.platform === "flipkart" ||
@@ -136,99 +138,145 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Extract order items directly from the rendered page
-    const rawExtracted = await page.evaluate((plat: string) => {
-      const results: Array<{
-        item: string;
-        price: number;
-        date: string;
-        orderId?: string;
-        specification?: string;
-      }> = [];
-      const seen = new Set<string>();
+    // Extract order items across multiple pages / infinite scroll
+    const allStructured: Array<{
+      item: string;
+      price: number;
+      date: string;
+      orderId?: string;
+      specification?: string;
+    }> = [];
+    const globalSeen = new Set<string>();
+    const fallbackChunks: string[] = [];
 
-      if (plat === "amazon") {
-        const cards = Array.from(
-          document.querySelectorAll(".order-card, .js-order-card, [data-component='orderCard']")
-        );
-        for (const card of cards) {
-          const cardText = (card as HTMLElement).innerText || "";
-          const orderIdMatch = cardText.match(/(\d{3}-\d{7}-\d{7})/);
-          const orderId = orderIdMatch?.[1];
-          const dateMatch = cardText.match(
-            /(\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4})/i
-          );
-          const date = dateMatch?.[1] || "";
-          const priceMatch = cardText.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
-          const cardPrice = priceMatch ? Math.round(parseFloat(priceMatch[1].replace(/,/g, ""))) : 0;
-
-          const titleLinks = Array.from(
-            card.querySelectorAll("a[href*='/dp/'], a[href*='/gp/product/'], .yohtmlc-product-title")
-          );
-          for (const link of titleLinks) {
-            const title = (link.textContent || "").replace(/\s+/g, " ").trim();
-            if (title.length < 4) continue;
-            const key = `${orderId || date}::${title.toLowerCase()}`;
-            if (seen.has(key)) continue;
-            seen.add(key);
-            results.push({
-              item: title,
-              price: cardPrice,
-              date,
-              orderId,
-              specification: "Amazon Order",
-            });
+    for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
+      // Auto-scroll to load lazy / infinite-scroll order cards (Flipkart, DavaIndia, MedPlus, DMart)
+      if (platform !== "amazon") {
+        for (let s = 0; s < 3; s++) {
+          await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).catch(() => {});
+          await page.waitForTimeout(900);
+          const loadMore = page
+            .locator("button:has-text('Show more'), button:has-text('Load more'), a:has-text('Load more')")
+            .first();
+          if (await loadMore.isVisible({ timeout: 500 }).catch(() => false)) {
+            await loadMore.click().catch(() => {});
+            await page.waitForTimeout(1200);
           }
-        }
-      } else if (plat === "flipkart") {
-        const anchors = Array.from(document.querySelectorAll("a[href*='/order_details'], a[href*='order_id=']"));
-        for (const a of anchors) {
-          const txt = (a as HTMLElement).innerText || "";
-          if (!/(?:₹|Rs\.?)\s*\d+/.test(txt)) continue;
-          const lines = txt
-            .split(/\n/)
-            .map((l) => l.trim())
-            .filter(Boolean);
-          const title = lines.find(
-            (l) =>
-              l.length >= 6 &&
-              !/^(Delivered|Cancelled|Returned|₹|Rs\.?|OD\d+|Color:|Size:|Seller:)/i.test(l)
-          );
-          if (!title) continue;
-          const priceMatch = txt.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
-          const price = priceMatch ? Math.round(parseFloat(priceMatch[1].replace(/,/g, ""))) : 0;
-          const href = (a as HTMLAnchorElement).href || "";
-          const oidMatch = href.match(/order_id=([^&]+)/) || txt.match(/\b(OD\d{12,22})\b/);
-          const dateMatch = txt.match(
-            /((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4})/i
-          );
-          const key = `${oidMatch?.[1] || ""}::${title.toLowerCase()}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          results.push({
-            item: title,
-            price,
-            date: dateMatch?.[1] || "",
-            orderId: oidMatch?.[1],
-            specification: "Flipkart Order",
-          });
         }
       }
 
-      return {
-        structured: results,
-        bodyText: results.length === 0 ? (document.body?.innerText || "").slice(0, 25000) : "",
-      };
-    }, platform);
+      const pageData = await page.evaluate((plat: string) => {
+        const results: Array<{
+          item: string;
+          price: number;
+          date: string;
+          orderId?: string;
+          specification?: string;
+        }> = [];
+
+        if (plat === "amazon") {
+          const cards = Array.from(
+            document.querySelectorAll(".order-card, .js-order-card, [data-component='orderCard']")
+          );
+          for (const card of cards) {
+            const cardText = (card as HTMLElement).innerText || "";
+            const orderIdMatch = cardText.match(/(\d{3}-\d{7}-\d{7})/);
+            const orderId = orderIdMatch?.[1];
+            const dateMatch = cardText.match(
+              /(\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4})/i
+            );
+            const date = dateMatch?.[1] || "";
+            const priceMatch = cardText.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
+            const cardPrice = priceMatch ? Math.round(parseFloat(priceMatch[1].replace(/,/g, ""))) : 0;
+
+            const titleLinks = Array.from(
+              card.querySelectorAll("a[href*='/dp/'], a[href*='/gp/product/'], .yohtmlc-product-title")
+            );
+            for (const link of titleLinks) {
+              const title = (link.textContent || "").replace(/\s+/g, " ").trim();
+              if (title.length < 4) continue;
+              results.push({
+                item: title,
+                price: cardPrice,
+                date,
+                orderId,
+                specification: "Amazon Order",
+              });
+            }
+          }
+        } else if (plat === "flipkart") {
+          const anchors = Array.from(
+            document.querySelectorAll("a[href*='/order_details'], a[href*='order_id=']")
+          );
+          for (const a of anchors) {
+            const txt = (a as HTMLElement).innerText || "";
+            if (!/(?:₹|Rs\.?)\s*\d+/.test(txt)) continue;
+            const lines = txt
+              .split(/\n/)
+              .map((l) => l.trim())
+              .filter(Boolean);
+            const title = lines.find(
+              (l) =>
+                l.length >= 6 &&
+                !/^(Delivered|Cancelled|Returned|₹|Rs\.?|OD\d+|Color:|Size:|Seller:)/i.test(l)
+            );
+            if (!title) continue;
+            const priceMatch = txt.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
+            const price = priceMatch ? Math.round(parseFloat(priceMatch[1].replace(/,/g, ""))) : 0;
+            const href = (a as HTMLAnchorElement).href || "";
+            const oidMatch = href.match(/order_id=([^&]+)/) || txt.match(/\b(OD\d{12,22})\b/);
+            const dateMatch = txt.match(
+              /((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4})/i
+            );
+            results.push({
+              item: title,
+              price,
+              date: dateMatch?.[1] || "",
+              orderId: oidMatch?.[1],
+              specification: "Flipkart Order",
+            });
+          }
+        }
+
+        return {
+          structured: results,
+          bodyText: results.length === 0 ? (document.body?.innerText || "").slice(0, 25000) : "",
+        };
+      }, platform);
+
+      for (const r of pageData.structured) {
+        const key = `${r.orderId || r.date}::${r.item.toLowerCase()}`;
+        if (!globalSeen.has(key)) {
+          globalSeen.add(key);
+          allStructured.push(r);
+        }
+      }
+      if (pageData.bodyText) {
+        fallbackChunks.push(pageData.bodyText);
+      }
+
+      if (pageIdx + 1 >= maxPages) break;
+
+      // Try clicking Next page for paginated sites (Amazon, DavaIndia WooCommerce, MedPlus)
+      const nextBtn = page
+        .locator(".a-pagination .a-last:not(.a-disabled) a, a.woocommerce-button--next, a[rel='next'], button:has-text('Next')")
+        .first();
+      const hasNext = await nextBtn.isVisible({ timeout: 800 }).catch(() => false);
+      if (!hasNext) break;
+
+      await nextBtn.click().catch(() => {});
+      await page.waitForTimeout(1800);
+    }
 
     await context.close().catch(() => {});
 
-    if (rawExtracted.structured.length > 0) {
-      const items: ExtractedOrderItem[] = rawExtracted.structured.map((r) => {
+    if (allStructured.length > 0) {
+      const items: ExtractedOrderItem[] = allStructured.map((r) => {
         const mrp = r.price > 0 ? Math.round(r.price * 1.1) : 0;
-        const parsedDate = r.date && !Number.isNaN(Date.parse(r.date))
-          ? new Date(Date.parse(r.date)).toISOString().slice(0, 10)
-          : new Date().toISOString().slice(0, 10);
+        const parsedDate =
+          r.date && !Number.isNaN(Date.parse(r.date))
+            ? new Date(Date.parse(r.date)).toISOString().slice(0, 10)
+            : new Date().toISOString().slice(0, 10);
         return {
           item: r.item.slice(0, 160),
           specification: r.specification || `${PLATFORM_DISPLAY[platform]} Order`,
@@ -247,7 +295,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       supported: true,
-      fallbackText: rawExtracted.bodyText,
+      fallbackText: fallbackChunks.join("\n---\n").slice(0, 60000),
       items: [],
       count: 0,
     });

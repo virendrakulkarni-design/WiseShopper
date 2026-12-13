@@ -131,6 +131,7 @@ export const OrderSyncModal: React.FC<OrderSyncModalProps> = ({
 }) => {
   const [platform, setPlatform] = useState<OrderPlatform>(initialPlatform);
   const [activeTab, setActiveTab] = useState<"auto" | "paste" | "file" | "image">("auto");
+  const [maxPages, setMaxPages] = useState<number>(5);
   const [rawInput, setRawInput] = useState("");
   const [isExtracting, setIsExtracting] = useState(false);
   const [extracted, setExtracted] = useState<ExtractedOrderItem[]>([]);
@@ -176,7 +177,7 @@ export const OrderSyncModal: React.FC<OrderSyncModalProps> = ({
       const res = await fetch("/api/local-order-sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ platform }),
+        body: JSON.stringify({ platform, maxPages }),
       });
       const data = await res.json();
 
@@ -508,7 +509,25 @@ export const OrderSyncModal: React.FC<OrderSyncModalProps> = ({
             <div style={{ fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.6, marginBottom: 12 }}>
               1. Click the button below to open <strong>{meta.ordersUrl}</strong> in a real Chrome/Edge window.<br />
               2. Sign in once (OTP/2FA stays strictly inside your browser — WiseShopper never sees your password).<br />
-              3. Once your orders appear, WiseShopper extracts them automatically and remembers your session for next time!
+              3. WiseShopper auto-scrolls &amp; paginates up to <strong>{maxPages} page(s)</strong> to import your order history!
+            </div>
+            <div style={{ display: "flex", gap: 6, marginBottom: 12, flexWrap: "wrap" }}>
+              {[
+                { pages: 1, label: "Recent (1 page)" },
+                { pages: 5, label: "Deep Sync (5 pages)" },
+                { pages: 10, label: "Full History (10 pages)" },
+              ].map((opt) => (
+                <button
+                  key={opt.pages}
+                  type="button"
+                  className={maxPages === opt.pages ? "btn-primary" : "btn-secondary"}
+                  style={{ fontSize: 11, padding: "4px 10px" }}
+                  onClick={() => setMaxPages(opt.pages)}
+                  disabled={isExtracting}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
             <button
               className="btn-primary"

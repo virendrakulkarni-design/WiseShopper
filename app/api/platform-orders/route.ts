@@ -326,7 +326,7 @@ function parseAmazonText(text: string): ExtractedOrderItem[] {
     }
   }
 
-  return results.slice(0, 120);
+  return results.slice(0, 500);
 }
 
 function parseFlipkartText(text: string): ExtractedOrderItem[] {
@@ -382,7 +382,7 @@ function parseFlipkartText(text: string): ExtractedOrderItem[] {
     }
   }
 
-  return results.slice(0, 120);
+  return results.slice(0, 500);
 }
 
 function parseGenericOrderText(text: string, platform: OrderPlatform): ExtractedOrderItem[] {

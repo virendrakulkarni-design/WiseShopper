@@ -80,8 +80,9 @@ export default function WiseShopper() {
   const [isLiveScraping, setIsLiveScraping] = useState(false);
   const [liveScrapeProgress, setLiveScrapeProgress] = useState<string>("");
   const [liveScrapeFound, setLiveScrapeFound] = useState<number>(0);
-  const [checkedStoreNames, setCheckedStoreNames] = useState<string[]>([]);
-  const [remainingStoreNames, setRemainingStoreNames] = useState<string[]>([]);
+  const [storeFetchGrid, setStoreFetchGrid] = useState<
+    Array<{ id: string; name: string; status: "pending" | "ok" | "not_found" | "blocked" | "error"; price?: number }>
+  >([]);
   const [cartPlans, setCartPlans] = useState<BundlePlan[]>([]);
   const [splitPlan, setSplitPlan] = useState<BundlePlan[]>([]);
   const [splitSavings, setSplitSavings] = useState(0);
@@ -440,8 +441,9 @@ export default function WiseShopper() {
     setIsLiveScraping(true);
     setLiveScrapeProgress(`0/${orderedPlatforms.length}`);
     setLiveScrapeFound(0);
-    setCheckedStoreNames([]);
-    setRemainingStoreNames(orderedPlatforms.map((p) => p.name));
+    setStoreFetchGrid(
+      orderedPlatforms.map((p) => ({ id: p.id, name: p.name, status: "pending" }))
+    );
 
     const applyScrapedResult = (s: {
       platformId: string;
@@ -546,17 +548,22 @@ export default function WiseShopper() {
             try {
               const s = JSON.parse(line);
               checkedCount++;
-              const matchedPlatform = orderedPlatforms.find((p) => p.id === s.platformId);
-              if (matchedPlatform) {
-                setCheckedStoreNames((prev) =>
-                  prev.includes(matchedPlatform.name) ? prev : [...prev, matchedPlatform.name]
-                );
-                setRemainingStoreNames((prev) => prev.filter((n) => n !== matchedPlatform.name));
-              }
-              if (applyScrapedResult(s)) {
+              const matchedOk = applyScrapedResult(s);
+              if (matchedOk) {
                 successCount++;
                 setLiveScrapeFound(successCount);
               }
+              setStoreFetchGrid((prev) =>
+                prev.map((row) =>
+                  row.id === s.platformId
+                    ? {
+                        ...row,
+                        status: (s.status as "ok" | "not_found" | "blocked" | "error") || "error",
+                        price: matchedOk ? s.price : undefined,
+                      }
+                    : row
+                )
+              );
               setLiveScrapeProgress(`${checkedCount}/${orderedPlatforms.length}`);
             } catch {
               // ignore malformed stream line
@@ -591,8 +598,6 @@ export default function WiseShopper() {
     } finally {
       setIsLiveScraping(false);
       setLiveScrapeProgress("");
-      setCheckedStoreNames([]);
-      setRemainingStoreNames([]);
     }
   }, [items, activeItemId, location.pincode]);
 
@@ -792,11 +797,7 @@ export default function WiseShopper() {
                 className="btn-primary"
                 onClick={() => handleFetchLiveLocal()}
                 disabled={isLiveScraping || isSearchingAll}
-                title={
-                  isLiveScraping
-                    ? `Checked: ${checkedStoreNames.join(", ") || "None yet"}\nRemaining: ${remainingStoreNames.join(", ") || "Finishing…"}`
-                    : "Opens background Chrome/Edge tabs on your PC, scrapes live prices & offers, and closes tabs automatically"
-                }
+                title="Opens background Chrome/Edge tabs on your PC, scrapes live prices & offers, and closes tabs automatically"
                 style={{ padding: "8px 14px", fontSize: 13 }}
               >
                 {isLiveScraping
@@ -817,6 +818,107 @@ export default function WiseShopper() {
           <div className="demo-notice">
             ℹ️ <strong>Verified Pricing Policy</strong>: WiseShopper never guesses or invents prices. <strong>✓ Verified Invoice</strong> prices come from your saved DMart bills; other portals show <strong>Check Live Price ↗</strong> (and you can click <strong>📌 Pin Live Price</strong> to save the exact price you see on Blinkit/Zepto/Amazon for comparison).
           </div>
+
+          {storeFetchGrid.length > 0 && (
+            <div
+              style={{
+                marginBottom: 14,
+                padding: "12px 14px",
+                borderRadius: 12,
+                background: "var(--bg-card)",
+                border: "1px solid var(--border-color)",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  marginBottom: 10,
+                  fontSize: 12,
+                  fontWeight: 700,
+                }}
+              >
+                <span>
+                  {isLiveScraping
+                    ? `⏳ Live Store Price Check (${liveScrapeProgress} • ${liveScrapeFound} found)`
+                    : `✅ Live Store Price Check Complete (${storeFetchGrid.filter((s) => s.status === "ok").length}/${storeFetchGrid.length} prices found)`}
+                </span>
+                {!isLiveScraping && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ fontSize: 11, padding: "2px 8px" }}
+                    onClick={() => setStoreFetchGrid([])}
+                  >
+                    Hide
+                  </button>
+                )}
+              </div>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fill, minmax(175px, 1fr))",
+                  gap: 8,
+                }}
+              >
+                {storeFetchGrid.map((st) => {
+                  const isChecked = st.status !== "pending";
+                  const isOk = st.status === "ok";
+                  return (
+                    <div
+                      key={st.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        padding: "6px 10px",
+                        borderRadius: 8,
+                        fontSize: 12,
+                        background: isOk
+                          ? "rgba(34, 197, 94, 0.1)"
+                          : isChecked
+                          ? "var(--bg-secondary)"
+                          : "rgba(245, 158, 11, 0.06)",
+                        border: isOk
+                          ? "1px solid rgba(34, 197, 94, 0.35)"
+                          : "1px solid var(--border-color)",
+                      }}
+                    >
+                      <label style={{ display: "flex", alignItems: "center", gap: 6, margin: 0, cursor: "default", minWidth: 0 }}>
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          readOnly
+                          style={{ accentColor: isOk ? "#22c55e" : "#64748b" }}
+                        />
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: isOk ? 600 : 400 }}>
+                          {st.name}
+                        </span>
+                      </label>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: isOk ? "#22c55e" : isChecked ? "var(--text-muted)" : "#fbbf24",
+                          flexShrink: 0,
+                        }}
+                      >
+                        {isOk
+                          ? `₹${st.price}`
+                          : st.status === "pending"
+                          ? "⏳"
+                          : st.status === "blocked"
+                          ? "Blocked"
+                          : "—"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <ResultsTable
             items={items}

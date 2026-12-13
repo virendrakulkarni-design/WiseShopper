@@ -293,12 +293,21 @@ async function scrapeSingleTab(
         !hasAddButton &&
         /\b(?:out of stock|currently unavailable|sold out|notify me)\b/i.test(cardText);
 
-      const imgEl = bestCard.querySelector<HTMLImageElement>("img");
-      const rawImg = imgEl?.currentSrc || imgEl?.src || imgEl?.getAttribute("data-src") || "";
-      const imageUrl =
-        rawImg && /^https?:\/\//i.test(rawImg) && !/placeholder|spinner|loading|1x1|pixel/i.test(rawImg)
-          ? rawImg
-          : undefined;
+      const imgs = Array.from(bestCard.querySelectorAll<HTMLImageElement>("img"));
+      const validImg = imgs.find((img) => {
+        const src = img.currentSrc || img.src || img.getAttribute("data-src") || "";
+        const w = img.naturalWidth || img.width || 0;
+        const h = img.naturalHeight || img.height || 0;
+        return (
+          src &&
+          /^https?:\/\//i.test(src) &&
+          !/placeholder|spinner|loading|1x1|pixel|logo|icon|favicon|sprite|badge|avatar|banner/i.test(src) &&
+          (w === 0 || (w >= 40 && h >= 40))
+        );
+      });
+      const imageUrl = validImg
+        ? validImg.currentSrc || validImg.src || validImg.getAttribute("data-src") || undefined
+        : undefined;
 
       // Check if matched card's pack size / weight / power differs from requested spec
       let specMismatch = false;

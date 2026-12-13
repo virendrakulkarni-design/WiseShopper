@@ -172,9 +172,15 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
       >
         <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
           {(() => {
-            const realImageUrl = sorted.find(
-              (r) => r.imageUrl && /^https?:\/\//i.test(r.imageUrl) && !/picsum\.photos/i.test(r.imageUrl)
-            )?.imageUrl;
+            const isCleanProductImg = (url?: string) =>
+              Boolean(
+                url &&
+                  /^https?:\/\//i.test(url) &&
+                  !/picsum\.photos|logo|icon|favicon|sprite|badge|avatar|banner|placeholder/i.test(url)
+              );
+            const realImageUrl =
+              sorted.find((r) => r.priceVerified && !r.specMismatch && isCleanProductImg(r.imageUrl))?.imageUrl ||
+              sorted.find((r) => r.priceVerified && isCleanProductImg(r.imageUrl))?.imageUrl;
             if (realImageUrl) {
               return (
                 <img
@@ -668,6 +674,12 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
                             ? "badge-fastest"
                             : "badge-rated"
                         }`}
+                        title={
+                          r.specMismatch
+                            ? `Spec mismatch: ${r.specNote || "Pack size, weight, or strength differs from your query"}`
+                            : r.liveTitle || r.badge
+                        }
+                        style={{ cursor: r.specMismatch ? "help" : undefined }}
                       >
                         {r.badge}
                       </span>

@@ -80,6 +80,8 @@ export default function WiseShopper() {
   const [isLiveScraping, setIsLiveScraping] = useState(false);
   const [liveScrapeProgress, setLiveScrapeProgress] = useState<string>("");
   const [liveScrapeFound, setLiveScrapeFound] = useState<number>(0);
+  const [checkedStoreNames, setCheckedStoreNames] = useState<string[]>([]);
+  const [remainingStoreNames, setRemainingStoreNames] = useState<string[]>([]);
   const [cartPlans, setCartPlans] = useState<BundlePlan[]>([]);
   const [splitPlan, setSplitPlan] = useState<BundlePlan[]>([]);
   const [splitSavings, setSplitSavings] = useState(0);
@@ -406,10 +408,40 @@ export default function WiseShopper() {
       items.find((i) => i.status === "done");
     if (!targetItem || !targetItem.results || targetItem.results.length === 0) return;
 
+    const MEDICINE_PORTAL_ORDER = [
+      "1mg",
+      "apollo",
+      "netmeds",
+      "medplus",
+      "pharmeasy",
+      "davaindia",
+      "wellnessforever",
+      "jan_aushadhi",
+    ];
+    const isMedicineItem =
+      targetItem.category === "medicines" ||
+      targetItem.category === "healthcare" ||
+      targetItem.category === "vitamins";
+
+    const orderedPlatforms = [...targetItem.results]
+      .sort((a, b) => {
+        if (!isMedicineItem) return 0;
+        const ia = MEDICINE_PORTAL_ORDER.indexOf(a.platform.id);
+        const ib = MEDICINE_PORTAL_ORDER.indexOf(b.platform.id);
+        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+      })
+      .map((r) => ({
+        id: r.platform.id,
+        name: r.platform.name,
+        searchUrl: r.searchUrl,
+      }));
+
     autoScrapedIdsRef.current.add(targetItem.id);
     setIsLiveScraping(true);
-    setLiveScrapeProgress(`0/${targetItem.results.length}`);
+    setLiveScrapeProgress(`0/${orderedPlatforms.length}`);
     setLiveScrapeFound(0);
+    setCheckedStoreNames([]);
+    setRemainingStoreNames(orderedPlatforms.map((p) => p.name));
 
     const applyScrapedResult = (s: {
       platformId: string;
@@ -489,11 +521,7 @@ export default function WiseShopper() {
           query: targetItem.normalized,
           pincode: location.pincode,
           stream: true,
-          platforms: targetItem.results.map((r) => ({
-            id: r.platform.id,
-            name: r.platform.name,
-            searchUrl: r.searchUrl,
-          })),
+          platforms: orderedPlatforms,
         }),
       });
 
@@ -518,11 +546,18 @@ export default function WiseShopper() {
             try {
               const s = JSON.parse(line);
               checkedCount++;
+              const matchedPlatform = orderedPlatforms.find((p) => p.id === s.platformId);
+              if (matchedPlatform) {
+                setCheckedStoreNames((prev) =>
+                  prev.includes(matchedPlatform.name) ? prev : [...prev, matchedPlatform.name]
+                );
+                setRemainingStoreNames((prev) => prev.filter((n) => n !== matchedPlatform.name));
+              }
               if (applyScrapedResult(s)) {
                 successCount++;
                 setLiveScrapeFound(successCount);
               }
-              setLiveScrapeProgress(`${checkedCount}/${targetItem.results.length}`);
+              setLiveScrapeProgress(`${checkedCount}/${orderedPlatforms.length}`);
             } catch {
               // ignore malformed stream line
             }
@@ -556,6 +591,8 @@ export default function WiseShopper() {
     } finally {
       setIsLiveScraping(false);
       setLiveScrapeProgress("");
+      setCheckedStoreNames([]);
+      setRemainingStoreNames([]);
     }
   }, [items, activeItemId, location.pincode]);
 
@@ -755,7 +792,11 @@ export default function WiseShopper() {
                 className="btn-primary"
                 onClick={() => handleFetchLiveLocal()}
                 disabled={isLiveScraping || isSearchingAll}
-                title="Opens background Chrome/Edge tabs on your PC, scrapes live prices & offers, and closes tabs automatically"
+                title={
+                  isLiveScraping
+                    ? `Checked: ${checkedStoreNames.join(", ") || "None yet"}\nRemaining: ${remainingStoreNames.join(", ") || "Finishing…"}`
+                    : "Opens background Chrome/Edge tabs on your PC, scrapes live prices & offers, and closes tabs automatically"
+                }
                 style={{ padding: "8px 14px", fontSize: 13 }}
               >
                 {isLiveScraping

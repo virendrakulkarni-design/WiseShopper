@@ -47,7 +47,12 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  let body: { platform?: OrderPlatform; maxPages?: number } = {};
+  let body: {
+    platform?: OrderPlatform;
+    maxPages?: number;
+    sinceDate?: string;
+    knownOrderIds?: string[];
+  } = {};
   try {
     body = await req.json();
   } catch {
@@ -55,6 +60,8 @@ export async function POST(req: NextRequest) {
   }
 
   const maxPages = Math.min(10, Math.max(1, Number(body.maxPages) || 5));
+  const sinceDate = (body.sinceDate || "").slice(0, 10);
+  const knownIdSet = new Set((body.knownOrderIds || []).map((id) => String(id).trim()));
 
   const platform: OrderPlatform =
     body.platform === "flipkart" ||
@@ -329,15 +336,31 @@ export async function POST(req: NextRequest) {
         };
       }, platform);
 
+      let newOnThisPage = 0;
+      const pageItemsBefore = allStructured.length;
+
       for (const r of pageData.structured) {
         const key = `${r.orderId || r.date}::${r.item.toLowerCase()}`;
+        if (r.orderId && knownIdSet.has(r.orderId)) continue;
+        const isoDate =
+          r.date && !Number.isNaN(Date.parse(r.date))
+            ? new Date(Date.parse(r.date)).toISOString().slice(0, 10)
+            : "";
+        if (sinceDate && isoDate && isoDate < sinceDate) continue;
+
         if (!globalSeen.has(key)) {
           globalSeen.add(key);
           allStructured.push(r);
+          newOnThisPage++;
         }
       }
       if (pageData.bodyText) {
         fallbackChunks.push(pageData.bodyText);
+      }
+
+      // Incremental stop: if we already have a checkpoint and this page yielded 0 new orders, stop paginating
+      if ((sinceDate || knownIdSet.size > 0) && pageData.structured.length > 0 && newOnThisPage === 0 && pageItemsBefore >= 0) {
+        break;
       }
 
       if (pageIdx + 1 >= maxPages) break;

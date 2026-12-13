@@ -23,11 +23,85 @@ export interface PurchaseRecord {
   pincode: string;
   payment_method: string;
   orderId?: string;
+  quantity?: number;
   source?: "dmart_sync" | "amazon_sync" | "flipkart_sync" | "medplus_sync" | "davaindia_sync" | "manual";
 }
 
 const STORAGE_KEY = "wiseshopper_history";
 const SEED_FLAG_KEY = "wiseshopper_dmart_seed_v3";
+const SYNC_CHECKPOINT_KEY = "wiseshopper_sync_checkpoints_v1";
+
+const HISTORY_COLUMNS: Array<keyof PurchaseRecord> = [
+  "id",
+  "date",
+  "item",
+  "specification",
+  "platform",
+  "price",
+  "delivery",
+  "total",
+  "mrp",
+  "savings",
+  "rating",
+  "link",
+  "category",
+  "points_earned",
+  "pincode",
+  "payment_method",
+  "orderId",
+  "quantity",
+  "source",
+];
+
+export interface SyncCheckpoint {
+  lastSyncedAt: string;
+  latestOrderDate: string;
+  knownOrderIds: string[];
+  totalSynced: number;
+}
+
+export function getSyncCheckpoint(platform: string): SyncCheckpoint | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(SYNC_CHECKPOINT_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, SyncCheckpoint>;
+    return map[platform.toLowerCase()] || null;
+  } catch {
+    return null;
+  }
+}
+
+export function updateSyncCheckpoint(
+  platform: string,
+  items: Array<{ date?: string; orderId?: string }>
+): SyncCheckpoint | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(SYNC_CHECKPOINT_KEY);
+    const map: Record<string, SyncCheckpoint> = raw ? JSON.parse(raw) : {};
+    const key = platform.toLowerCase();
+    const prev = map[key];
+
+    const dates = items.map((i) => (i.date || "").slice(0, 10)).filter(Boolean).sort();
+    const newestDate = dates[dates.length - 1] || prev?.latestOrderDate || "";
+    const newOrderIds = items.map((i) => i.orderId).filter((id): id is string => Boolean(id));
+    const mergedIds = Array.from(new Set([...(prev?.knownOrderIds || []), ...newOrderIds])).slice(-200);
+
+    const updated: SyncCheckpoint = {
+      lastSyncedAt: new Date().toISOString().slice(0, 16).replace("T", " "),
+      latestOrderDate:
+        prev?.latestOrderDate && prev.latestOrderDate > newestDate ? prev.latestOrderDate : newestDate,
+      knownOrderIds: mergedIds,
+      totalSynced: (prev?.totalSynced || 0) + items.length,
+    };
+    map[key] = updated;
+    localStorage.setItem(SYNC_CHECKPOINT_KEY, JSON.stringify(map));
+    return updated;
+  } catch {
+    return null;
+  }
+}
 
 function parseStoredHistory(): PurchaseRecord[] {
   if (typeof window === "undefined") return [];
@@ -79,7 +153,13 @@ export function restoreDMartSeed(): PurchaseRecord[] {
 
 export function saveHistory(records: PurchaseRecord[]): void {
   if (typeof window === "undefined") return;
-  const csv = Papa.unparse(records, { header: true });
+  const normalized = records.map((r) => ({
+    ...r,
+    orderId: r.orderId ?? "",
+    quantity: r.quantity ?? 1,
+    source: r.source ?? "manual",
+  }));
+  const csv = Papa.unparse(normalized, { header: true, columns: HISTORY_COLUMNS });
   localStorage.setItem(STORAGE_KEY, csv);
 }
 

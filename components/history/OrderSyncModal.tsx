@@ -2,7 +2,13 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import Papa from "papaparse";
-import { importPurchases, PurchaseRecord } from "@/lib/history-tracker";
+import {
+  importPurchases,
+  PurchaseRecord,
+  getSyncCheckpoint,
+  updateSyncCheckpoint,
+  SyncCheckpoint,
+} from "@/lib/history-tracker";
 import type { ExtractedOrderItem, OrderPlatform } from "@/app/api/platform-orders/route";
 
 interface OrderSyncModalProps {
@@ -132,6 +138,8 @@ export const OrderSyncModal: React.FC<OrderSyncModalProps> = ({
   const [platform, setPlatform] = useState<OrderPlatform>(initialPlatform);
   const [activeTab, setActiveTab] = useState<"auto" | "paste" | "file" | "image">("auto");
   const [maxPages, setMaxPages] = useState<number>(5);
+  const [incrementalOnly, setIncrementalOnly] = useState<boolean>(true);
+  const [checkpoint, setCheckpoint] = useState<SyncCheckpoint | null>(null);
   const [rawInput, setRawInput] = useState("");
   const [isExtracting, setIsExtracting] = useState(false);
   const [extracted, setExtracted] = useState<ExtractedOrderItem[]>([]);
@@ -144,6 +152,7 @@ export const OrderSyncModal: React.FC<OrderSyncModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setPlatform(initialPlatform);
+      setCheckpoint(getSyncCheckpoint(initialPlatform));
       setErrorMsg(null);
       setExtracted([]);
       setSelectedIdx({});
@@ -164,6 +173,7 @@ export const OrderSyncModal: React.FC<OrderSyncModalProps> = ({
 
   const handlePlatformSwitch = (next: OrderPlatform) => {
     setPlatform(next);
+    setCheckpoint(getSyncCheckpoint(next));
     setErrorMsg(null);
     setExtracted([]);
     setSelectedIdx({});
@@ -177,7 +187,12 @@ export const OrderSyncModal: React.FC<OrderSyncModalProps> = ({
       const res = await fetch("/api/local-order-sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ platform, maxPages }),
+        body: JSON.stringify({
+          platform,
+          maxPages,
+          sinceDate: incrementalOnly ? checkpoint?.latestOrderDate : undefined,
+          knownOrderIds: incrementalOnly ? checkpoint?.knownOrderIds : undefined,
+        }),
       });
       const data = await res.json();
 
@@ -189,7 +204,12 @@ export const OrderSyncModal: React.FC<OrderSyncModalProps> = ({
       if (data.items && data.items.length > 0) {
         setExtracted(data.items);
         selectAllItems(data.items);
-        showToast(`✅ Synced ${data.items.length} ${meta.displayName} order item(s)!`);
+        showToast(`✅ Synced ${data.items.length} newer ${meta.displayName} order item(s)!`);
+        return;
+      }
+
+      if (incrementalOnly && checkpoint && !data.error) {
+        showToast(`✅ You're up to date! No newer ${meta.displayName} orders since ${checkpoint.latestOrderDate || checkpoint.lastSyncedAt}.`);
         return;
       }
 
@@ -373,27 +393,38 @@ export const OrderSyncModal: React.FC<OrderSyncModalProps> = ({
       return;
     }
 
-    const toImport = chosen.map((c) => ({
-      date: c.date.includes(" ") ? c.date : `${c.date} 12:00`,
-      item: c.item,
-      specification: c.specification,
-      platform: c.platform || meta.displayName,
-      price: c.price,
-      delivery: 0,
-      total: c.price,
-      mrp: c.mrp,
-      savings: c.savings,
-      rating: 4.5,
-      link: meta.ordersUrl,
-      category: c.category,
-      points_earned: Math.round(c.price * 0.01),
-      pincode,
-      payment_method: `${meta.displayName} Sync`,
-      orderId: c.orderId,
-      source: meta.sourceTag,
-    }));
+    const toImport = chosen.map((c) => {
+      const detailLink =
+        c.orderId && platform === "amazon"
+          ? `https://www.amazon.in/gp/your-account/order-details?orderID=${c.orderId}`
+          : c.orderId && platform === "davaindia"
+          ? `https://www.davaindia.com/my-account/view-order/${c.orderId}/`
+          : meta.ordersUrl;
+      return {
+        date: c.date.includes(" ") ? c.date : `${c.date} 12:00`,
+        item: c.item,
+        specification: c.specification || `${meta.displayName} Order`,
+        platform: c.platform || meta.displayName,
+        price: c.price,
+        delivery: 0,
+        total: c.price,
+        mrp: c.mrp,
+        savings: c.savings,
+        rating: 4.5,
+        link: detailLink,
+        category: c.category,
+        points_earned: Math.round(c.price * 0.01),
+        pincode,
+        payment_method: `${meta.displayName} Sync`,
+        orderId: c.orderId,
+        quantity: c.quantity || 1,
+        source: meta.sourceTag,
+      };
+    });
 
     const res = importPurchases(toImport);
+    const updatedCp = updateSyncCheckpoint(platform, chosen);
+    setCheckpoint(updatedCp);
     onOrdersSynced(res.records);
     showToast(
       `✅ Imported ${res.added} ${meta.displayName} item(s)${
@@ -511,6 +542,37 @@ export const OrderSyncModal: React.FC<OrderSyncModalProps> = ({
               2. Sign in once (OTP/2FA stays strictly inside your browser — WiseShopper never sees your password).<br />
               3. WiseShopper auto-scrolls &amp; paginates up to <strong>{maxPages} page(s)</strong> to import your order history!
             </div>
+            {checkpoint && (
+              <div
+                style={{
+                  fontSize: 11,
+                  padding: "7px 10px",
+                  borderRadius: 8,
+                  background: "rgba(34, 197, 94, 0.12)",
+                  border: "1px solid rgba(34, 197, 94, 0.3)",
+                  color: "#4ade80",
+                  marginBottom: 10,
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: 6,
+                }}
+              >
+                <span>
+                  ✅ Last synced: <strong>{checkpoint.lastSyncedAt}</strong> ({checkpoint.totalSynced} items saved
+                  {checkpoint.latestOrderDate ? ` • Latest: ${checkpoint.latestOrderDate}` : ""})
+                </span>
+                <label style={{ display: "flex", alignItems: "center", gap: 5, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={incrementalOnly}
+                    onChange={(e) => setIncrementalOnly(e.target.checked)}
+                  />
+                  Newer orders only
+                </label>
+              </div>
+            )}
             <div style={{ display: "flex", gap: 6, marginBottom: 12, flexWrap: "wrap" }}>
               {[
                 { pages: 1, label: "Recent (1 page)" },

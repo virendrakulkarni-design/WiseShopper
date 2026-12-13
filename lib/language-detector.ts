@@ -43,12 +43,33 @@ export function detectLanguage(text: string): "en" | "hi" | "mr" | "mixed" {
   return "en";
 }
 
+const typoMap: Array<[RegExp, string]> = [
+  [/\borho\b/gi, "ortho"],
+  [/\bscoch\b/gi, "scotch"],
+  [/\bbrie\b/gi, "brite"],
+  [/\bbahoroom\b|\bbahroom\b/gi, "bathroom"],
+  [/\bwhiper\b|\bwiperr\b/gi, "wiper"],
+  [/\boobrsush\b|\boohbrush\b|\btoohbrush\b|\btoothbrsh\b/gi, "toothbrush"],
+  [/\boohpaste\b|\btoohpaste\b/gi, "toothpaste"],
+  [/\bshampo\b/gi, "shampoo"],
+  [/\bdeergen\b|\bdetergen\b/gi, "detergent"],
+  [/\bablet\b|\btablt\b/gi, "tablet"],
+];
+
+export function correctProductTypos(text: string): string {
+  let fixed = text;
+  for (const [re, replacement] of typoMap) {
+    fixed = fixed.replace(re, replacement);
+  }
+  return fixed.replace(/\s+/g, " ").trim();
+}
+
 export function normalizeToEnglish(text: string): string {
   let normalized = text;
   for (const [hindi, english] of Object.entries(hindiMarathiMap)) {
     normalized = normalized.replace(new RegExp(hindi, "g"), english);
   }
-  return normalized.trim();
+  return correctProductTypos(normalized);
 }
 
 export function getLanguageLabel(lang: "en" | "hi" | "mr" | "mixed"): string {
@@ -67,7 +88,7 @@ export function buildSearchQuery(rawItem: string): {
   normalized: string;
 } {
   const language = detectLanguage(rawItem);
-  const normalized = language !== "en" ? normalizeToEnglish(rawItem) : rawItem;
+  const normalized = normalizeToEnglish(rawItem);
   const query = encodeURIComponent(normalized);
   return { query, language, normalized };
 }

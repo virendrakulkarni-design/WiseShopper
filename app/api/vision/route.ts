@@ -22,14 +22,15 @@ export async function POST(req: NextRequest) {
 
       const prompt = `You are a smart shopping assistant for Indian e-commerce.
 Analyze this image, which could be:
-1. A photo of a physical product or package
-2. A handwritten or printed grocery shopping list
+1. A snapshot or screenshot of a past order, cart, or reorder list (Amazon, Flipkart, DMart, MedPlus, DavaIndia, Blinkit, Zepto, WhatsApp chat, or notes)
+2. A handwritten or printed grocery / pharmacy shopping list
 3. A medical prescription or medicine packaging
+4. A photo of a physical product or package
 
-Extract all identifiable items to buy.
+Extract all identifiable items to buy or reorder. Ignore prices, order IDs, delivery dates, and UI buttons.
 Return ONLY valid JSON with this exact schema:
 {
-  "detectedType": "prescription" | "product_photo" | "grocery_list" | "other",
+  "detectedType": "prescription" | "product_photo" | "grocery_list" | "reorder_snapshot" | "other",
   "items": [
     {
       "name": "Exact standard product name with brand/weight/dosage",
@@ -50,8 +51,8 @@ Return ONLY valid JSON with this exact schema:
       const result = await model.generateContent([prompt, imagePart]);
       const text = result.response.text();
 
-      const jsonMatch = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
-      const jsonStr = jsonMatch ? jsonMatch[1] : text.trim();
+      const jsonMatch = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/) || text.match(/\{[\s\S]*\}/);
+      const jsonStr = jsonMatch ? (jsonMatch[1] || jsonMatch[0]) : text.trim();
       const parsed = JSON.parse(jsonStr);
 
       return NextResponse.json(parsed);

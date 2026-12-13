@@ -62,6 +62,7 @@ Respond ONLY with valid JSON matching this schema:
 }
 
 Rules:
+- Always fix spelling mistakes and dropped-letter typos in "normalizedName" (e.g. "dr orho oil" -> "Dr Ortho Oil", "oral b oobrsush" -> "Oral-B Toothbrush", "scoch brie bahoroom floor whiper" -> "Scotch Brite Bathroom Floor Wiper")
 - needsClarification: true if item is ambiguous (e.g. just "pain oil" without brand, "paracetamol" without strength)
 - Suggest top 3 popular Indian variants of the product
 - searchTerms: 2 optimized English terms to search across platforms

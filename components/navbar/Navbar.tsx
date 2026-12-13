@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { LocationInfo, PRESET_LOCATIONS } from "@/lib/locations";
+import { APP_VERSION } from "@/lib/version";
 
 interface NavbarProps {
   view: "home" | "results" | "history" | "savings";
@@ -43,7 +44,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               marginLeft: 4,
             }}
           >
-            v2.4.1
+            {APP_VERSION}
           </span>
         </div>
 

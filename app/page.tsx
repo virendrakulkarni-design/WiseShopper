@@ -10,10 +10,12 @@ import {
   getTotalSavings,
   addPurchase,
   deletePurchase,
-  getSavedDMartItems,
+  getRecommendedReorderItems,
+  RecommendedOrderItem,
   PurchaseRecord,
 } from "@/lib/history-tracker";
 import { getSavedLocation, saveSelectedLocation, LocationInfo } from "@/lib/locations";
+import { APP_VERSION } from "@/lib/version";
 
 // Modular Components
 import { Navbar } from "@/components/navbar/Navbar";
@@ -21,7 +23,8 @@ import { SearchSection, ShoppingItem } from "@/components/search/SearchSection";
 import { ResultsTable } from "@/components/results/ResultsTable";
 import { CartOptimizer } from "@/components/optimizer/CartOptimizer";
 import { HistoryView } from "@/components/history/HistoryView";
-import { DMartSyncModal } from "@/components/history/DMartSyncModal";
+import { OrderSyncModal } from "@/components/history/OrderSyncModal";
+import type { OrderPlatform } from "@/app/api/platform-orders/route";
 import { SavingsDashboard } from "@/components/savings/SavingsDashboard";
 import { ClarificationModal, ClarificationData } from "@/components/ui/ClarificationModal";
 
@@ -85,8 +88,9 @@ export default function WiseShopper() {
   const [theme, setTheme] = useState<string>("dark");
   const [cartSelections, setCartSelections] = useState<Record<string, boolean>>({});
   const [toastMsg, setToastMsg] = useState<string | null>(null);
-  const [showDMartSync, setShowDMartSync] = useState(false);
-  const [savedDMartItems, setSavedDMartItems] = useState<PurchaseRecord[]>([]);
+  const [showOrderSync, setShowOrderSync] = useState(false);
+  const [syncInitialPlatform, setSyncInitialPlatform] = useState<OrderPlatform>("amazon");
+  const [recommendedOrders, setRecommendedOrders] = useState<RecommendedOrderItem[]>([]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -101,7 +105,7 @@ export default function WiseShopper() {
 
   useEffect(() => {
     setHistory(loadHistory());
-    setSavedDMartItems(getSavedDMartItems());
+    setRecommendedOrders(getRecommendedReorderItems(12));
     setStats(getTotalSavings());
     setLocationState(getSavedLocation());
 
@@ -151,23 +155,42 @@ export default function WiseShopper() {
   };
 
   // ── Add multiple items ──
-  const addMultipleItems = (itemTexts: string[]) => {
-    const newItems: ShoppingItem[] = itemTexts.map((text) => {
+  const buildShoppingItems = (itemTexts: string[], status: ShoppingItem["status"]): ShoppingItem[] =>
+    itemTexts.map((text) => {
       const lang = detectLanguage(text);
       const normalized = lang !== "en" ? normalizeToEnglish(text) : text;
-      const prev = wasItemPurchasedBefore(normalized);
       return {
         id: genId(),
         raw: text,
         normalized,
         language: lang,
         category: "all",
-        status: "idle",
+        status,
         results: undefined,
-        prevPurchase: prev,
+        prevPurchase: wasItemPurchasedBefore(normalized),
       };
     });
+
+  const addMultipleItems = (itemTexts: string[]) => {
+    setItems((prev) => [...prev, ...buildShoppingItems(itemTexts, "idle")]);
+  };
+
+  const addMultipleAndSearch = async (itemTexts: string[]) => {
+    const newItems = buildShoppingItems(itemTexts, "searching");
     setItems((prev) => [...prev, ...newItems]);
+    setIsSearchingAll(true);
+    setView("results");
+    if (newItems[0]) setActiveItemId(newItems[0].id);
+
+    await Promise.all(
+      newItems.map(async (it) => {
+        const res = await searchItem(it);
+        setItems((prev) =>
+          prev.map((p) => (p.id === it.id ? { ...p, status: "done", results: res } : p))
+        );
+      })
+    );
+    setIsSearchingAll(false);
   };
 
   const removeItem = (id: string) => {
@@ -227,11 +250,14 @@ export default function WiseShopper() {
       });
       const data = await res.json();
       const rawResults: SearchResult[] = data.results || [];
-      const results = applyPinnedPrices(item.normalized, rawResults);
+      const correctedName = data.normalized || item.normalized;
+      const results = applyPinnedPrices(correctedName, rawResults);
 
       setItems((prev) =>
         prev.map((i) =>
-          i.id === item.id ? { ...i, status: "done", category: data.category || i.category, results } : i
+          i.id === item.id
+            ? { ...i, normalized: correctedName, status: "done", category: data.category || i.category, results }
+            : i
         )
       );
       return results;
@@ -536,14 +562,14 @@ export default function WiseShopper() {
   // ── Record a purchase ──
   const handleOrdersSynced = (updatedHistory: PurchaseRecord[]) => {
     setHistory(updatedHistory);
-    setSavedDMartItems(getSavedDMartItems());
+    setRecommendedOrders(getRecommendedReorderItems(12));
     setStats(getTotalSavings());
   };
 
   const handleDeleteHistoryRecord = (id: string) => {
     const updated = deletePurchase(id);
     setHistory(updated);
-    setSavedDMartItems(getSavedDMartItems());
+    setRecommendedOrders(getRecommendedReorderItems(12));
     setStats(getTotalSavings());
     showToast("🗑️ Removed record from saved history");
   };
@@ -566,7 +592,7 @@ export default function WiseShopper() {
       payment_method: "UPI",
     });
     setHistory(loadHistory());
-    setSavedDMartItems(getSavedDMartItems());
+    setRecommendedOrders(getRecommendedReorderItems(12));
     setStats(getTotalSavings());
     showToast(`✅ Purchase recorded! Saved ₹${result.estimatedMrp - result.estimatedPrice} on ${item.normalized}`);
   };
@@ -602,6 +628,7 @@ export default function WiseShopper() {
           items={items}
           onAddItem={addItem}
           onAddMultipleItems={addMultipleItems}
+          onAddAndSearch={addMultipleAndSearch}
           onRemoveItem={removeItem}
           onClearItems={clearItems}
           onSearchAll={searchAll}
@@ -612,8 +639,11 @@ export default function WiseShopper() {
             setView("results");
           }}
           showToast={showToast}
-          savedDMartItems={savedDMartItems}
-          onOpenDMartSync={() => setShowDMartSync(true)}
+          recommendedOrders={recommendedOrders}
+          onOpenOrderSync={(plat?: OrderPlatform) => {
+            setSyncInitialPlatform(plat || "amazon");
+            setShowOrderSync(true);
+          }}
         />
       )}
 
@@ -625,7 +655,7 @@ export default function WiseShopper() {
               <div className="results-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <span>📊 Multi-Platform Price Comparison</span>
                 <span style={{ fontSize: 12, padding: "2px 8px", background: "rgba(34,197,94,0.15)", color: "#22c55e", border: "1px solid rgba(34,197,94,0.4)", borderRadius: 12, fontWeight: 700 }}>
-                  v2.4.1
+                  {APP_VERSION}
                 </span>
               </div>
               <div className="results-subtitle">
@@ -683,7 +713,10 @@ export default function WiseShopper() {
       {view === "history" && (
         <HistoryView
           history={history}
-          onOpenDMartSync={() => setShowDMartSync(true)}
+          onOpenOrderSync={(plat?: OrderPlatform) => {
+            setSyncInitialPlatform(plat || "amazon");
+            setShowOrderSync(true);
+          }}
           onDeleteRecord={handleDeleteHistoryRecord}
         />
       )}
@@ -691,13 +724,14 @@ export default function WiseShopper() {
       {/* SAVINGS VIEW */}
       {view === "savings" && <SavingsDashboard stats={stats} history={history} />}
 
-      {/* DMart Order Sync Modal */}
-      <DMartSyncModal
-        isOpen={showDMartSync}
-        onClose={() => setShowDMartSync(false)}
+      {/* Multi-Platform Order Sync Modal (Amazon, Flipkart, DMart, MedPlus, DavaIndia) */}
+      <OrderSyncModal
+        isOpen={showOrderSync}
+        onClose={() => setShowOrderSync(false)}
         pincode={location.pincode}
         onOrdersSynced={handleOrdersSynced}
         showToast={showToast}
+        initialPlatform={syncInitialPlatform}
       />
 
       {/* FOOTER */}

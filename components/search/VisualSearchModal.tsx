@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 
 interface VisualSearchModalProps {
   isOpen: boolean;
   onClose: () => void;
   onAddItems: (items: string[]) => void;
+  onAddAndSearch?: (items: string[]) => void;
   showToast: (msg: string) => void;
 }
 
@@ -20,6 +21,7 @@ export const VisualSearchModal: React.FC<VisualSearchModalProps> = ({
   isOpen,
   onClose,
   onAddItems,
+  onAddAndSearch,
   showToast,
 }) => {
   const [imagePreview, setImagePreview] = useState<string | null>(null);
@@ -30,12 +32,7 @@ export const VisualSearchModal: React.FC<VisualSearchModalProps> = ({
   const [detectedItems, setDetectedItems] = useState<DetectedItem[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  if (!isOpen) return null;
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  const processImageFile = (file: File) => {
     setMimeType(file.type || "image/jpeg");
     const reader = new FileReader();
     reader.onload = () => {
@@ -44,6 +41,34 @@ export const VisualSearchModal: React.FC<VisualSearchModalProps> = ({
       analyzeImage(base64, file.type || "image/jpeg");
     };
     reader.readAsDataURL(file);
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handlePaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            processImageFile(file);
+            break;
+          }
+        }
+      }
+    };
+    window.addEventListener("paste", handlePaste);
+    return () => window.removeEventListener("paste", handlePaste);
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    processImageFile(file);
   };
 
   const analyzeImage = async (base64: string, mime: string) => {
@@ -83,10 +108,14 @@ export const VisualSearchModal: React.FC<VisualSearchModalProps> = ({
     );
   };
 
-  const handleConfirm = () => {
+  const handleConfirm = (andSearch = false) => {
     const selectedNames = detectedItems.filter((i) => i.selected).map((i) => i.name);
     if (selectedNames.length > 0) {
-      onAddItems(selectedNames);
+      if (andSearch && onAddAndSearch) {
+        onAddAndSearch(selectedNames);
+      } else {
+        onAddItems(selectedNames);
+      }
       onClose();
       showToast(`✅ Added ${selectedNames.length} items to your shopping list!`);
     }
@@ -96,12 +125,12 @@ export const VisualSearchModal: React.FC<VisualSearchModalProps> = ({
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-          <div className="modal-title" style={{ margin: 0 }}>📷 AI Visual & Prescription Scanner</div>
+          <div className="modal-title" style={{ margin: 0 }}>📸 Snapshot & Reorder List Scanner</div>
           <button className="item-remove" style={{ fontSize: 20 }} onClick={onClose}>✕</button>
         </div>
 
         <div style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 16 }}>
-          Upload a photo of a medicine prescription, grocery item package, or handwritten shopping list.
+          Upload, drag-and-drop, or press <strong>Ctrl+V</strong> to paste a snapshot of your reorder list, past order screenshot, WhatsApp list, or prescription.
         </div>
 
         <input
@@ -115,6 +144,12 @@ export const VisualSearchModal: React.FC<VisualSearchModalProps> = ({
         {!imagePreview ? (
           <div
             onClick={() => fileInputRef.current?.click()}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const file = e.dataTransfer.files?.[0];
+              if (file && file.type.startsWith("image/")) processImageFile(file);
+            }}
             style={{
               border: "2px dashed var(--border)",
               borderRadius: 16,
@@ -127,10 +162,10 @@ export const VisualSearchModal: React.FC<VisualSearchModalProps> = ({
           >
             <div style={{ fontSize: 42, marginBottom: 12 }}>📸</div>
             <div style={{ fontWeight: 600, color: "var(--text-primary)", fontSize: 15 }}>
-              Click to upload or take a photo
+              Click to upload, drop image, or press Ctrl+V
             </div>
             <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 6 }}>
-              Supports JPG, PNG, WEBP (Prescriptions, labels, grocery lists)
+              Supports reorder screenshots, handwritten lists, prescriptions, and product photos
             </div>
           </div>
         ) : (
@@ -202,13 +237,24 @@ export const VisualSearchModal: React.FC<VisualSearchModalProps> = ({
             )}
 
             {detectedItems.length > 0 && !isScanning && (
-              <button
-                className="btn-primary"
-                style={{ width: "100%", justifyContent: "center" }}
-                onClick={handleConfirm}
-              >
-                Add {detectedItems.filter((i) => i.selected).length} Items to Shopping List ➔
-              </button>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  className="btn-secondary"
+                  style={{ flex: 1, justifyContent: "center" }}
+                  onClick={() => handleConfirm(false)}
+                >
+                  ➕ Add {detectedItems.filter((i) => i.selected).length} to List
+                </button>
+                {onAddAndSearch && (
+                  <button
+                    className="btn-primary"
+                    style={{ flex: 1, justifyContent: "center" }}
+                    onClick={() => handleConfirm(true)}
+                  >
+                    🔍 Add & Compare Prices
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}

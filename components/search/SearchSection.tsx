@@ -1,11 +1,14 @@
 "use client";
 
-import React, { useState, useRef } from "react";
-import { detectLanguage, getLanguageLabel } from "@/lib/language-detector";
+import React, { useState, useRef, useMemo } from "react";
+import { detectLanguage, getLanguageLabel, correctProductTypos } from "@/lib/language-detector";
+import { APP_VERSION } from "@/lib/version";
 import { SearchResult } from "@/lib/search-engine";
-import { PurchaseRecord } from "@/lib/history-tracker";
+import { PurchaseRecord, RecommendedOrderItem } from "@/lib/history-tracker";
+import type { OrderPlatform } from "@/app/api/platform-orders/route";
 import { VisualSearchModal } from "./VisualSearchModal";
 import { WhatsAppImporterModal } from "./WhatsAppImporterModal";
+import { VoiceListModal } from "./VoiceListModal";
 
 export interface ShoppingItem {
   id: string;
@@ -23,6 +26,7 @@ interface SearchSectionProps {
   items: ShoppingItem[];
   onAddItem: (text: string) => void;
   onAddMultipleItems: (texts: string[]) => void;
+  onAddAndSearch?: (texts: string[]) => void;
   onRemoveItem: (id: string) => void;
   onClearItems: () => void;
   onSearchAll: () => void;
@@ -30,8 +34,8 @@ interface SearchSectionProps {
   isSearchingAll: boolean;
   onSelectActiveItem: (id: string) => void;
   showToast: (msg: string) => void;
-  savedDMartItems?: PurchaseRecord[];
-  onOpenDMartSync?: () => void;
+  recommendedOrders?: RecommendedOrderItem[];
+  onOpenOrderSync?: (platform?: OrderPlatform) => void;
 }
 
 const POPULAR_CATEGORIES = [
@@ -51,10 +55,83 @@ const QUICK_CHIPS = [
   "Surf Excel 1kg",
 ];
 
+const AUTOCOMPLETE_CATALOG: Array<{ name: string; icon: string }> = [
+  { name: "Dolo 650mg Tablet 15s", icon: "💊" },
+  { name: "Dr Ortho Pain Relief Oil 100ml", icon: "💊" },
+  { name: "Volini Pain Relief Gel 75g", icon: "💊" },
+  { name: "Moov Strong Pain Relief Cream 50g", icon: "💊" },
+  { name: "Syndopa Plus Tablet 10s", icon: "💊" },
+  { name: "Syndopa CR 10 Tablets", icon: "💊" },
+  { name: "Becosules Capsules 20s", icon: "💊" },
+  { name: "Zincovit Tablet 15s", icon: "💊" },
+  { name: "Shelcal 500mg Tablet 15s", icon: "💊" },
+  { name: "Crocin Advance 500mg 15s", icon: "💊" },
+  { name: "Eno Fruit Salt Lemon 100g", icon: "💊" },
+  { name: "Oral-B Toothbrush", icon: "🪥" },
+  { name: "Colgate Strong Teeth Toothpaste 200g", icon: "🪥" },
+  { name: "Sensodyne Sensitive Toothpaste 150g", icon: "🪥" },
+  { name: "Scotch Brite Bathroom Floor Wiper", icon: "🧹" },
+  { name: "Scotch Brite Scrub Pad 3 Pack", icon: "🧽" },
+  { name: "Surf Excel Easy Wash Detergent 1kg", icon: "🧼" },
+  { name: "Ariel Matic Liquid Detergent 2L", icon: "🧼" },
+  { name: "Harpic Power Plus Toilet Cleaner 1L", icon: "🧼" },
+  { name: "Lizol Disinfectant Surface Cleaner 2L", icon: "🧼" },
+  { name: "Vim Dishwash Gel 750ml", icon: "🧼" },
+  { name: "Aashirvaad Shudh Chakki Atta 5kg", icon: "🌾" },
+  { name: "Tata Salt 1kg", icon: "🧂" },
+  { name: "Tata Sampann Toor Dal 1kg", icon: "🫘" },
+  { name: "Fortune Sunlite Sunflower Oil 1L", icon: "🌻" },
+  { name: "Amul Pasteurised Butter 500g", icon: "🧈" },
+  { name: "Amul Pure Ghee 1L", icon: "🧈" },
+  { name: "Daawat Rozana Basmati Rice 5kg", icon: "🍚" },
+  { name: "Maggi 2-Minute Noodles 12 Pack", icon: "🍜" },
+  { name: "Nescafe Classic Instant Coffee 200g", icon: "☕" },
+  { name: "Tata Tea Gold 500g", icon: "🍵" },
+  { name: "Dettol Antiseptic Liquid 550ml", icon: "🩹" },
+  { name: "Dove Cream Beauty Bathing Bar 4 Pack", icon: "🧴" },
+  { name: "Head & Shoulders Anti-Dandruff Shampoo 650ml", icon: "🧴" },
+  { name: "Parachute 100% Pure Coconut Oil 600ml", icon: "🥥" },
+];
+
+function fuzzyMatchScore(query: string, candidate: string): number {
+  const q = correctProductTypos(query).toLowerCase().trim();
+  const c = candidate.toLowerCase();
+  if (!q) return 0;
+  if (c === q) return 100;
+  if (c.startsWith(q)) return 90;
+  if (c.includes(q)) return 80;
+
+  const qTokens = q.split(/\s+/).filter((t) => t.length >= 2);
+  if (qTokens.length === 0) return 0;
+
+  let tokenHits = 0;
+  for (const tok of qTokens) {
+    if (c.includes(tok)) {
+      tokenHits += 1;
+    } else {
+      // Subsequence / dropped-letter tolerance (e.g. "orho" -> "ortho", "whiper" -> "wiper")
+      const cWords = c.split(/\s+/);
+      const hasCloseWord = cWords.some((w) => {
+        if (Math.abs(w.length - tok.length) > 3) return false;
+        let qi = 0;
+        for (let wi = 0; wi < w.length && qi < tok.length; wi++) {
+          if (w[wi] === tok[qi]) qi++;
+        }
+        return qi >= Math.max(2, tok.length - 1);
+      });
+      if (hasCloseWord) tokenHits += 0.75;
+    }
+  }
+
+  const ratio = tokenHits / qTokens.length;
+  return ratio >= 0.5 ? Math.round(ratio * 70) : 0;
+}
+
 export const SearchSection: React.FC<SearchSectionProps> = ({
   items,
   onAddItem,
   onAddMultipleItems,
+  onAddAndSearch,
   onRemoveItem,
   onClearItems,
   onSearchAll,
@@ -62,18 +139,51 @@ export const SearchSection: React.FC<SearchSectionProps> = ({
   isSearchingAll,
   onSelectActiveItem,
   showToast,
-  savedDMartItems = [],
-  onOpenDMartSync,
+  recommendedOrders = [],
+  onOpenOrderSync,
 }) => {
   const [inputText, setInputText] = useState("");
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [detectedLang, setDetectedLang] = useState<"en" | "hi" | "mr" | "mixed">("en");
   const [showVisualModal, setShowVisualModal] = useState(false);
   const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
+  const [showVoiceModal, setShowVoiceModal] = useState(false);
+  const [highlightedIdx, setHighlightedIdx] = useState(-1);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const autocompleteMatches = useMemo(() => {
+    const q = inputText.trim();
+    if (!q) return [];
+    const seen = new Set<string>();
+    const candidates: Array<{ name: string; icon: string; badge?: string; score: number }> = [];
+
+    for (const { record } of recommendedOrders) {
+      const score = fuzzyMatchScore(q, record.item);
+      if (score > 0 && !seen.has(record.item.toLowerCase())) {
+        seen.add(record.item.toLowerCase());
+        candidates.push({
+          name: record.item,
+          icon: "🕒",
+          badge: record.platform,
+          score: score + 15,
+        });
+      }
+    }
+
+    for (const item of AUTOCOMPLETE_CATALOG) {
+      const score = fuzzyMatchScore(q, item.name);
+      if (score > 0 && !seen.has(item.name.toLowerCase())) {
+        seen.add(item.name.toLowerCase());
+        candidates.push({ name: item.name, icon: item.icon, score });
+      }
+    }
+
+    return candidates.sort((a, b) => b.score - a.score).slice(0, 7);
+  }, [inputText, recommendedOrders]);
 
   const handleInputChange = (val: string) => {
     setInputText(val);
+    setHighlightedIdx(-1);
     setDetectedLang(detectLanguage(val));
   };
 
@@ -130,23 +240,39 @@ export const SearchSection: React.FC<SearchSectionProps> = ({
                   padding: "1px 6px",
                 }}
               >
-                v2.4.1
+                {APP_VERSION}
               </span>
             </div>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               <span className={`lang-badge lang-${detectedLang}`}>
                 {getLanguageLabel(detectedLang)}
               </span>
-              {onOpenDMartSync && (
+              {onOpenOrderSync && (
                 <button
                   className="btn-secondary"
                   style={{ padding: "4px 10px", fontSize: 12, borderRadius: 16, borderColor: "rgba(34,197,94,0.4)", color: "#22c55e" }}
-                  onClick={onOpenDMartSync}
-                  title="Connect & extract your older DMart orders"
+                  onClick={() => onOpenOrderSync("amazon")}
+                  title="Connect & sync orders from Amazon, Flipkart, DMart, MedPlus, or DavaIndia"
                 >
-                  🏬 DMart Orders
+                  🔗 Sync Orders
                 </button>
               )}
+              <button
+                className="btn-secondary"
+                style={{ padding: "4px 10px", fontSize: 12, borderRadius: 16 }}
+                onClick={() => setShowVoiceModal(true)}
+                title="Talk or speak to build your shopping list"
+              >
+                🎤 Speak List
+              </button>
+              <button
+                className="btn-secondary"
+                style={{ padding: "4px 10px", fontSize: 12, borderRadius: 16 }}
+                onClick={() => setShowVisualModal(true)}
+                title="Upload or paste (Ctrl+V) a snapshot of your reorder list"
+              >
+                📸 Snap List
+              </button>
               <button
                 className="btn-secondary"
                 style={{ padding: "4px 10px", fontSize: 12, borderRadius: 16 }}
@@ -170,9 +296,20 @@ export const SearchSection: React.FC<SearchSectionProps> = ({
               onFocus={() => setIsSearchOpen(true)}
               onBlur={() => setTimeout(() => setIsSearchOpen(false), 250)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                if (e.key === "ArrowDown" && autocompleteMatches.length > 0) {
                   e.preventDefault();
-                  handleTriggerSearch();
+                  setIsSearchOpen(true);
+                  setHighlightedIdx((prev) => (prev + 1) % autocompleteMatches.length);
+                } else if (e.key === "ArrowUp" && autocompleteMatches.length > 0) {
+                  e.preventDefault();
+                  setHighlightedIdx((prev) => (prev <= 0 ? autocompleteMatches.length - 1 : prev - 1));
+                } else if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (highlightedIdx >= 0 && autocompleteMatches[highlightedIdx]) {
+                    handleTriggerSearch(autocompleteMatches[highlightedIdx].name);
+                  } else {
+                    handleTriggerSearch();
+                  }
                 }
               }}
               placeholder="Search in English, हिंदी, मराठी (e.g. Dolo 650, आटा 5kg, तेल, Paracetamol)..."
@@ -262,10 +399,60 @@ export const SearchSection: React.FC<SearchSectionProps> = ({
                   </>
                 ) : (
                   <>
+                    {autocompleteMatches.length > 0 && (
+                      <>
+                        <div className="dropdown-section-title">Smart Suggestions (Click to Compare or + Add to List)</div>
+                        {autocompleteMatches.map((match, idx) => (
+                          <div
+                            key={match.name}
+                            className="autocomplete-row"
+                            style={{
+                              background: idx === highlightedIdx ? "rgba(34, 197, 94, 0.12)" : undefined,
+                              justifyContent: "space-between",
+                            }}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              handleTriggerSearch(match.name);
+                            }}
+                          >
+                            <div style={{ display: "flex", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
+                              <div className="autocomplete-img" style={{ display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18 }}>
+                                {match.icon}
+                              </div>
+                              <span className="autocomplete-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {match.name}
+                              </span>
+                              {match.badge && (
+                                <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 8, background: "rgba(59,130,246,0.15)", color: "#60a5fa", fontWeight: 600 }}>
+                                  {match.badge}
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              style={{ padding: "3px 8px", fontSize: 11, flexShrink: 0 }}
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                onAddItem(match.name);
+                                setInputText("");
+                                setHighlightedIdx(-1);
+                              }}
+                            >
+                              + List
+                            </button>
+                          </div>
+                        ))}
+                      </>
+                    )}
                     <div className="dropdown-section-title">Direct Comparison</div>
                     <div
                       className="autocomplete-row"
-                      onClick={() => handleTriggerSearch(inputText)}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        handleTriggerSearch(inputText);
+                      }}
                     >
                       <div className="autocomplete-img" style={{ display: "flex", alignItems: "center", justifyContent: "center", fontSize: 20 }}>
                         🔍
@@ -274,21 +461,16 @@ export const SearchSection: React.FC<SearchSectionProps> = ({
                     </div>
                     <div
                       className="autocomplete-row"
-                      onClick={() => handleTriggerSearch(inputText + " 500g")}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        onAddItem(inputText.trim());
+                        setInputText("");
+                      }}
                     >
                       <div className="autocomplete-img" style={{ display: "flex", alignItems: "center", justifyContent: "center", fontSize: 20 }}>
-                        📦
+                        ➕
                       </div>
-                      <span className="autocomplete-text">{inputText} 500g</span>
-                    </div>
-                    <div
-                      className="autocomplete-row"
-                      onClick={() => handleTriggerSearch(inputText + " 1kg / 1 pack")}
-                    >
-                      <div className="autocomplete-img" style={{ display: "flex", alignItems: "center", justifyContent: "center", fontSize: 20 }}>
-                        ⚖️
-                      </div>
-                      <span className="autocomplete-text">{inputText} 1kg / 1 pack</span>
+                      <span className="autocomplete-text">Add <strong>&ldquo;{inputText}&rdquo;</strong> to shopping list</span>
                     </div>
                   </>
                 )}
@@ -389,13 +571,151 @@ export const SearchSection: React.FC<SearchSectionProps> = ({
             ))}
           </div>
         )}
+        {/* Historical Order Recommendations (Amazon, Flipkart, DMart) */}
+        {recommendedOrders.length > 0 && (
+          <div
+            style={{
+              marginTop: 22,
+              padding: "16px 18px",
+              borderRadius: 16,
+              background: "var(--bg-card)",
+              border: "1px solid var(--border-color)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: 8,
+                marginBottom: 12,
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 14, fontWeight: 700 }}>
+                  🔄 Recommended from Your Past Orders
+                </div>
+                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                  Click any item you bought before on Amazon, Flipkart, DMart, MedPlus, or DavaIndia to check today&apos;s best price
+                </div>
+              </div>
+              {onOpenOrderSync && (
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    className="btn-secondary"
+                    style={{ fontSize: 11, padding: "4px 10px" }}
+                    onClick={() => onOpenOrderSync("amazon")}
+                  >
+                    + Amazon
+                  </button>
+                  <button
+                    className="btn-secondary"
+                    style={{ fontSize: 11, padding: "4px 10px" }}
+                    onClick={() => onOpenOrderSync("flipkart")}
+                  >
+                    + Flipkart
+                  </button>
+                  <button
+                    className="btn-secondary"
+                    style={{ fontSize: 11, padding: "4px 10px" }}
+                    onClick={() => onOpenOrderSync("medplus")}
+                  >
+                    + MedPlus
+                  </button>
+                  <button
+                    className="btn-secondary"
+                    style={{ fontSize: 11, padding: "4px 10px" }}
+                    onClick={() => onOpenOrderSync("davaindia")}
+                  >
+                    + DavaIndia
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
+                gap: 10,
+              }}
+            >
+              {recommendedOrders.slice(0, 8).map(({ record, orderCount }) => (
+                <div
+                  key={record.id}
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: 12,
+                    border: "1px solid var(--border-color)",
+                    background: "var(--bg-secondary)",
+                    display: "flex",
+                    flexDirection: "column",
+                    justifyContent: "space-between",
+                    gap: 8,
+                  }}
+                >
+                  <div>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 600,
+                        lineHeight: 1.35,
+                        display: "-webkit-box",
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: "vertical",
+                        overflow: "hidden",
+                      }}
+                    >
+                      {record.item}
+                    </div>
+                    <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
+                      {record.platform} • Paid ₹{Math.round(record.total || record.price)}
+                      {orderCount > 1 ? ` • Bought ${orderCount}×` : ""}
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      className="btn-primary"
+                      style={{ flex: 1, padding: "5px 8px", fontSize: 11 }}
+                      onClick={() => handleTriggerSearch(record.item)}
+                    >
+                      🔍 Check Price
+                    </button>
+                    <button
+                      className="btn-secondary"
+                      style={{ padding: "5px 8px", fontSize: 11 }}
+                      onClick={() => {
+                        onAddItem(record.item);
+                        showToast(`➕ Added "${record.item}" to your list`);
+                      }}
+                      title="Add to multi-item list"
+                    >
+                      + List
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
-      {/* Visual Search Modal */}
+      {/* Visual Search / Snapshot Reorder Modal */}
       <VisualSearchModal
         isOpen={showVisualModal}
         onClose={() => setShowVisualModal(false)}
         onAddItems={onAddMultipleItems}
+        onAddAndSearch={onAddAndSearch}
+        showToast={showToast}
+      />
+
+      {/* Voice List Modal */}
+      <VoiceListModal
+        isOpen={showVoiceModal}
+        onClose={() => setShowVoiceModal(false)}
+        onAddItems={onAddMultipleItems}
+        onAddAndSearch={onAddAndSearch}
         showToast={showToast}
       />
 

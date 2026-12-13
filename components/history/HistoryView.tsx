@@ -2,10 +2,11 @@
 
 import React, { useState } from "react";
 import { PurchaseRecord, downloadHistoryCSV } from "@/lib/history-tracker";
+import type { OrderPlatform } from "@/app/api/platform-orders/route";
 
 interface HistoryViewProps {
   history: PurchaseRecord[];
-  onOpenDMartSync: () => void;
+  onOpenOrderSync: (platform?: OrderPlatform) => void;
   onDeleteRecord: (id: string) => void;
 }
 
@@ -13,20 +14,34 @@ function formatINR(n: number) {
   return "₹" + Math.round(n).toLocaleString("en-IN");
 }
 
+const HISTORY_PLATFORMS = [
+  { id: "amazon", label: "Amazon", icon: "🛒" },
+  { id: "flipkart", label: "Flipkart", icon: "🛍️" },
+  { id: "dmart", label: "DMart", icon: "🏬" },
+  { id: "medplus", label: "MedPlus", icon: "🩺" },
+  { id: "davaindia", label: "DavaIndia", icon: "💊" },
+] as const;
+
 export const HistoryView: React.FC<HistoryViewProps> = ({
   history,
-  onOpenDMartSync,
+  onOpenOrderSync,
   onDeleteRecord,
 }) => {
   const [filterText, setFilterText] = useState("");
-  const [dmartOnly, setDmartOnly] = useState(false);
+  const [platformFilter, setPlatformFilter] = useState<
+    "all" | "amazon" | "flipkart" | "dmart" | "medplus" | "davaindia"
+  >("all");
 
-  const dmartCount = history.filter((r) =>
-    (r.platform || "").toLowerCase().includes("dmart")
-  ).length;
+  const platformCounts = Object.fromEntries(
+    HISTORY_PLATFORMS.map((p) => [
+      p.id,
+      history.filter((r) => (r.platform || "").toLowerCase().includes(p.id)).length,
+    ])
+  ) as Record<(typeof HISTORY_PLATFORMS)[number]["id"], number>;
 
   const filtered = history.filter((rec) => {
-    if (dmartOnly && !(rec.platform || "").toLowerCase().includes("dmart")) {
+    const plat = (rec.platform || "").toLowerCase();
+    if (platformFilter !== "all" && !plat.includes(platformFilter)) {
       return false;
     }
     return (
@@ -51,7 +66,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         <div>
           <div className="results-title">📋 Purchase & Savings History</div>
           <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
-            Saved local reference of all your past orders ({dmartCount} from DMart Ready)
+            Saved local reference of your past orders (
+            {HISTORY_PLATFORMS.map((p) => `${p.label}: ${platformCounts[p.id]}`).join(" • ")})
           </div>
         </div>
 
@@ -59,18 +75,28 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           <button
             className="btn-primary"
             style={{ padding: "6px 14px", fontSize: 12 }}
-            onClick={onOpenDMartSync}
+            onClick={() => onOpenOrderSync("amazon")}
           >
-            🏬 Sync DMart Orders
+            🔗 Sync Orders (Amazon / Flipkart / MedPlus / DavaIndia)
           </button>
-          {dmartCount > 0 && (
-            <button
-              className={dmartOnly ? "btn-primary" : "btn-secondary"}
-              style={{ padding: "6px 12px", fontSize: 12 }}
-              onClick={() => setDmartOnly((v) => !v)}
-            >
-              🏬 DMart Only ({dmartCount})
-            </button>
+          <button
+            className={platformFilter === "all" ? "btn-primary" : "btn-secondary"}
+            style={{ padding: "6px 10px", fontSize: 12 }}
+            onClick={() => setPlatformFilter("all")}
+          >
+            All ({history.length})
+          </button>
+          {HISTORY_PLATFORMS.map((p) =>
+            platformCounts[p.id] > 0 ? (
+              <button
+                key={p.id}
+                className={platformFilter === p.id ? "btn-primary" : "btn-secondary"}
+                style={{ padding: "6px 10px", fontSize: 12 }}
+                onClick={() => setPlatformFilter((v) => (v === p.id ? "all" : p.id))}
+              >
+                {p.icon} {p.label} ({platformCounts[p.id]})
+              </button>
+            ) : null
           )}
           {history.length > 0 && (
             <input
@@ -97,8 +123,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           <div style={{ fontSize: 13, marginTop: 8, marginBottom: 18 }}>
             Sync your older DMart orders or click &ldquo;+ Bought&rdquo; on any item in search results to build your saved reference!
           </div>
-          <button className="btn-primary" onClick={onOpenDMartSync}>
-            🏬 Connect & Extract DMart Orders
+          <button className="btn-primary" onClick={() => onOpenOrderSync("amazon")}>
+            🔗 Connect & Sync Amazon / Flipkart / DMart
           </button>
         </div>
       ) : filtered.length === 0 ? (
@@ -109,7 +135,15 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         filtered.map((rec) => (
           <div key={rec.id} className="history-card">
             <div className="history-icon">
-              {rec.platform.toLowerCase().includes("dmart")
+              {rec.platform.toLowerCase().includes("amazon")
+                ? "🛒"
+                : rec.platform.toLowerCase().includes("flipkart")
+                ? "🛍️"
+                : rec.platform.toLowerCase().includes("medplus")
+                ? "🩺"
+                : rec.platform.toLowerCase().includes("davaindia")
+                ? "💊"
+                : rec.platform.toLowerCase().includes("dmart")
                 ? "🏬"
                 : rec.category === "medicines"
                 ? "💊"
@@ -120,7 +154,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             <div className="history-info">
               <div className="history-name">
                 {rec.item}
-                {rec.source === "dmart_sync" && (
+                {(rec.source === "dmart_sync" ||
+                  rec.source === "amazon_sync" ||
+                  rec.source === "flipkart_sync" ||
+                  rec.source === "medplus_sync" ||
+                  rec.source === "davaindia_sync") && (
                   <span
                     style={{
                       marginLeft: 8,
@@ -133,7 +171,15 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                       fontWeight: 600,
                     }}
                   >
-                    Saved DMart Ref
+                    {rec.source === "amazon_sync"
+                      ? "Saved Amazon Ref"
+                      : rec.source === "flipkart_sync"
+                      ? "Saved Flipkart Ref"
+                      : rec.source === "medplus_sync"
+                      ? "Saved MedPlus Ref"
+                      : rec.source === "davaindia_sync"
+                      ? "Saved DavaIndia Ref"
+                      : "Saved DMart Ref"}
                   </span>
                 )}
               </div>

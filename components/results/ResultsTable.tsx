@@ -180,8 +180,14 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
             <h3 style={{ margin: "0 0 4px 0", fontSize: "1.15rem", fontWeight: 700, color: "var(--text-primary)" }}>
               {currentItem.normalized}
             </h3>
-            <div style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
-              Best value: <strong style={{ color: "#22c55e" }}>{formatINR(sorted[0]?.totalCost)}</strong> at {sorted[0]?.platform.name}
+            <div style={{ fontSize: 0.85 + "rem", color: "var(--text-muted)" }}>
+              {sorted[0]?.priceVerified && sorted[0]?.totalCost > 0 ? (
+                <>
+                  Best value: <strong style={{ color: "#22c55e" }}>{formatINR(sorted[0].totalCost)}</strong> at {sorted[0].platform.name}
+                </>
+              ) : (
+                <>Live price not yet fetched — click <strong>⚡ Fetch Live Prices (Local PC)</strong> or <strong>Check Live Price ↗</strong> below</>
+              )}
             </div>
           </div>
         </div>

@@ -1,0 +1,263 @@
+// app/api/local-order-sync/route.ts
+// Opens a visible Chrome/Edge window with a persistent local profile so the user can
+// sign in to Amazon / Flipkart / DMart once (with OTP/2FA) and auto-extract their order history.
+
+import { NextRequest, NextResponse } from "next/server";
+import os from "os";
+import path from "path";
+import type { ExtractedOrderItem, OrderPlatform } from "@/app/api/platform-orders/route";
+import { guessCategory, PLATFORM_DISPLAY } from "@/app/api/platform-orders/route";
+
+export const dynamic = "force-dynamic";
+
+const ORDER_URLS: Record<OrderPlatform, string> = {
+  amazon: "https://www.amazon.in/your-orders/orders",
+  flipkart: "https://www.flipkart.com/account/orders",
+  dmart: "https://www.dmart.in/orders",
+  medplus: "https://www.medplusmart.com/myaccount/orders",
+  davaindia: "https://www.davaindia.com/my-account/orders",
+};
+
+async function launchPersistentBrowser() {
+  const { chromium } = await import("playwright-core");
+  const profileDir = path.join(os.tmpdir(), "wiseshopper-order-sync-profile");
+
+  for (const channel of ["chrome", "msedge"] as const) {
+    try {
+      const context = await chromium.launchPersistentContext(profileDir, {
+        channel,
+        headless: false,
+        viewport: { width: 1200, height: 820 },
+        args: ["--disable-blink-features=AutomationControlled"],
+      });
+      return context;
+    } catch {
+      // Try next browser channel
+    }
+  }
+  return null;
+}
+
+export async function POST(req: NextRequest) {
+  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return NextResponse.json({
+      supported: false,
+      error: "Local browser sync is only available when running WiseShopper locally on your PC.",
+      items: [],
+    });
+  }
+
+  let body: { platform?: OrderPlatform } = {};
+  try {
+    body = await req.json();
+  } catch {
+    body = {};
+  }
+
+  const platform: OrderPlatform =
+    body.platform === "flipkart" ||
+    body.platform === "dmart" ||
+    body.platform === "medplus" ||
+    body.platform === "davaindia"
+      ? body.platform
+      : "amazon";
+
+  const context = await launchPersistentBrowser();
+  if (!context) {
+    return NextResponse.json({
+      supported: false,
+      error: "Chrome or Microsoft Edge not found on this PC. Use Copy-Paste, CSV, or Screenshot instead.",
+      items: [],
+    });
+  }
+
+  try {
+    const page = context.pages()[0] || (await context.newPage());
+    await page.goto(ORDER_URLS[platform], { waitUntil: "domcontentloaded", timeout: 25000 });
+
+    // Wait up to 120 seconds for the user to finish login (if needed) and for order items to render
+    const deadline = Date.now() + 120_000;
+    let ready = false;
+
+    while (Date.now() < deadline) {
+      if (page.isClosed()) {
+        return NextResponse.json({
+          supported: true,
+          cancelled: true,
+          error: "Browser window was closed before orders were extracted.",
+          items: [],
+        });
+      }
+
+      const state = await page
+        .evaluate((plat: string) => {
+          const url = window.location.href.toLowerCase();
+          const text = document.body?.innerText || "";
+          const isLoginPage =
+            url.includes("/ap/signin") ||
+            url.includes("/ap/mfa") ||
+            url.includes("/login") ||
+            /sign in|enter mobile number|request otp/i.test(text.slice(0, 400));
+
+          if (isLoginPage) return { ready: false };
+
+          if (plat === "amazon") {
+            const hasOrders =
+              document.querySelectorAll(".order-card, .js-order-card, [data-component='orderCard']").length > 0 ||
+              (/ORDER\s+PLACED/i.test(text) && /(?:₹|Rs\.?)\s*\d+/.test(text));
+            return { ready: hasOrders };
+          }
+          if (plat === "flipkart") {
+            const hasOrders =
+              /\bOD\d{12,22}\b/.test(text) ||
+              (/Delivered/i.test(text) && /(?:₹|Rs\.?)\s*\d+/.test(text));
+            return { ready: hasOrders };
+          }
+          return { ready: /(?:₹|Rs\.?)\s*\d+/.test(text) && text.length > 200 };
+        }, platform)
+        .catch(() => ({ ready: false }));
+
+      if (state.ready) {
+        ready = true;
+        // Give SPA a moment to finish rendering all order cards
+        await page.waitForTimeout(1800);
+        break;
+      }
+
+      await page.waitForTimeout(1200);
+    }
+
+    if (!ready) {
+      await context.close().catch(() => {});
+      return NextResponse.json({
+        supported: true,
+        error: "Timed out waiting for orders to load. Please try again or use Copy-Paste.",
+        items: [],
+      });
+    }
+
+    // Extract order items directly from the rendered page
+    const rawExtracted = await page.evaluate((plat: string) => {
+      const results: Array<{
+        item: string;
+        price: number;
+        date: string;
+        orderId?: string;
+        specification?: string;
+      }> = [];
+      const seen = new Set<string>();
+
+      if (plat === "amazon") {
+        const cards = Array.from(
+          document.querySelectorAll(".order-card, .js-order-card, [data-component='orderCard']")
+        );
+        for (const card of cards) {
+          const cardText = (card as HTMLElement).innerText || "";
+          const orderIdMatch = cardText.match(/(\d{3}-\d{7}-\d{7})/);
+          const orderId = orderIdMatch?.[1];
+          const dateMatch = cardText.match(
+            /(\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4})/i
+          );
+          const date = dateMatch?.[1] || "";
+          const priceMatch = cardText.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
+          const cardPrice = priceMatch ? Math.round(parseFloat(priceMatch[1].replace(/,/g, ""))) : 0;
+
+          const titleLinks = Array.from(
+            card.querySelectorAll("a[href*='/dp/'], a[href*='/gp/product/'], .yohtmlc-product-title")
+          );
+          for (const link of titleLinks) {
+            const title = (link.textContent || "").replace(/\s+/g, " ").trim();
+            if (title.length < 4) continue;
+            const key = `${orderId || date}::${title.toLowerCase()}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            results.push({
+              item: title,
+              price: cardPrice,
+              date,
+              orderId,
+              specification: "Amazon Order",
+            });
+          }
+        }
+      } else if (plat === "flipkart") {
+        const anchors = Array.from(document.querySelectorAll("a[href*='/order_details'], a[href*='order_id=']"));
+        for (const a of anchors) {
+          const txt = (a as HTMLElement).innerText || "";
+          if (!/(?:₹|Rs\.?)\s*\d+/.test(txt)) continue;
+          const lines = txt
+            .split(/\n/)
+            .map((l) => l.trim())
+            .filter(Boolean);
+          const title = lines.find(
+            (l) =>
+              l.length >= 6 &&
+              !/^(Delivered|Cancelled|Returned|₹|Rs\.?|OD\d+|Color:|Size:|Seller:)/i.test(l)
+          );
+          if (!title) continue;
+          const priceMatch = txt.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
+          const price = priceMatch ? Math.round(parseFloat(priceMatch[1].replace(/,/g, ""))) : 0;
+          const href = (a as HTMLAnchorElement).href || "";
+          const oidMatch = href.match(/order_id=([^&]+)/) || txt.match(/\b(OD\d{12,22})\b/);
+          const dateMatch = txt.match(
+            /((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4})/i
+          );
+          const key = `${oidMatch?.[1] || ""}::${title.toLowerCase()}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          results.push({
+            item: title,
+            price,
+            date: dateMatch?.[1] || "",
+            orderId: oidMatch?.[1],
+            specification: "Flipkart Order",
+          });
+        }
+      }
+
+      return {
+        structured: results,
+        bodyText: results.length === 0 ? (document.body?.innerText || "").slice(0, 25000) : "",
+      };
+    }, platform);
+
+    await context.close().catch(() => {});
+
+    if (rawExtracted.structured.length > 0) {
+      const items: ExtractedOrderItem[] = rawExtracted.structured.map((r) => {
+        const mrp = r.price > 0 ? Math.round(r.price * 1.1) : 0;
+        const parsedDate = r.date && !Number.isNaN(Date.parse(r.date))
+          ? new Date(Date.parse(r.date)).toISOString().slice(0, 10)
+          : new Date().toISOString().slice(0, 10);
+        return {
+          item: r.item.slice(0, 160),
+          specification: r.specification || `${PLATFORM_DISPLAY[platform]} Order`,
+          price: r.price,
+          mrp,
+          savings: Math.max(0, mrp - r.price),
+          date: parsedDate,
+          orderId: r.orderId,
+          category: guessCategory(r.item),
+          quantity: 1,
+          platform: PLATFORM_DISPLAY[platform],
+        };
+      });
+      return NextResponse.json({ supported: true, items, count: items.length });
+    }
+
+    return NextResponse.json({
+      supported: true,
+      fallbackText: rawExtracted.bodyText,
+      items: [],
+      count: 0,
+    });
+  } catch (error) {
+    await context.close().catch(() => {});
+    console.error("[api/local-order-sync] error:", error);
+    return NextResponse.json({
+      supported: true,
+      error: "Failed to sync orders from browser. Try Copy-Paste or CSV instead.",
+      items: [],
+    });
+  }
+}

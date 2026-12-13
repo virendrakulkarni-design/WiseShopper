@@ -23,7 +23,7 @@ export interface PurchaseRecord {
   pincode: string;
   payment_method: string;
   orderId?: string;
-  source?: "dmart_sync" | "manual";
+  source?: "dmart_sync" | "amazon_sync" | "flipkart_sync" | "medplus_sync" | "davaindia_sync" | "manual";
 }
 
 const STORAGE_KEY = "wiseshopper_history";
@@ -154,32 +154,32 @@ export function clearHistory(): void {
   saveHistory([]);
 }
 
-export function getSavedDMartItems(limit = 16): PurchaseRecord[] {
-  const history = loadHistory();
-  const dmartRecords = history.filter((r) =>
-    (r.platform || "").toLowerCase().includes("dmart")
-  );
-  const source = dmartRecords.length > 0 ? dmartRecords : history;
+export interface RecommendedOrderItem {
+  record: PurchaseRecord;
+  orderCount: number;
+}
 
-  // Count frequency and keep most recent record per item
-  const statsMap = new Map<string, { rec: PurchaseRecord; count: number }>();
-  for (const rec of source) {
+export function getRecommendedReorderItems(limit = 12): RecommendedOrderItem[] {
+  const history = loadHistory();
+  const statsMap = new Map<string, { record: PurchaseRecord; orderCount: number }>();
+
+  for (const rec of history) {
     const key = rec.item.toLowerCase().trim();
+    if (!key) continue;
     const existing = statsMap.get(key);
     if (!existing) {
-      statsMap.set(key, { rec, count: 1 });
+      statsMap.set(key, { record: rec, orderCount: 1 });
     } else {
-      existing.count += 1;
-      if (rec.date > existing.rec.date) {
-        existing.rec = rec;
+      existing.orderCount += 1;
+      if (rec.date > existing.record.date) {
+        existing.record = rec;
       }
     }
   }
 
   return Array.from(statsMap.values())
-    .sort((a, b) => b.count - a.count || b.rec.date.localeCompare(a.rec.date))
-    .slice(0, limit)
-    .map((entry) => entry.rec);
+    .sort((a, b) => b.orderCount - a.orderCount || b.record.date.localeCompare(a.record.date))
+    .slice(0, limit);
 }
 
 const VARIANT_MODIFIERS = [

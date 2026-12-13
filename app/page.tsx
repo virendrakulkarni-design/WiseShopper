@@ -419,6 +419,8 @@ export default function WiseShopper() {
       imageUrl?: string;
       offerText?: string;
       inStock?: boolean;
+      specMismatch?: boolean;
+      specNote?: string;
     }) => {
       if (!s || s.status !== "ok" || !s.price || s.price <= 0) return false;
       setItems((prev) => {
@@ -450,7 +452,13 @@ export default function WiseShopper() {
                 imageUrl: s.imageUrl || r.imageUrl,
                 liveOffer: s.offerText,
                 liveTitle: s.title,
-                badge: s.offerText ? `⚡ ${s.offerText.slice(0, 26)}` : "⚡ Live Verified",
+                specMismatch: s.specMismatch,
+                specNote: s.specNote,
+                badge: s.specMismatch
+                  ? `⚠️ Pack/Spec Differs`
+                  : s.offerText
+                  ? `⚡ ${s.offerText.slice(0, 26)}`
+                  : "⚡ Live Verified",
               };
             })
           );

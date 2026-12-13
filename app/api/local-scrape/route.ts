@@ -22,6 +22,8 @@ export interface ScrapedPlatformResult {
   imageUrl?: string;
   offerText?: string;
   inStock?: boolean;
+  specMismatch?: boolean;
+  specNote?: string;
   reason?: string;
 }
 
@@ -52,7 +54,8 @@ async function launchLocalBrowser() {
 async function scrapeSingleTab(
   context: Awaited<ReturnType<NonNullable<Awaited<ReturnType<typeof launchLocalBrowser>>>["newContext"]>>,
   target: ScrapeTarget,
-  query: string
+  query: string,
+  fullSpecQuery?: string
 ): Promise<ScrapedPlatformResult> {
   const page = await context.newPage();
   try {
@@ -69,7 +72,8 @@ async function scrapeSingleTab(
       .catch(() => {});
     await page.waitForTimeout(1200);
 
-    const extracted = await page.evaluate((rawQuery: string) => {
+    const extracted = await page.evaluate(
+      ({ rawQuery, specQuery }: { rawQuery: string; specQuery: string }) => {
       const bodyText = (document.body?.innerText || "").slice(0, 20000);
       const lowerBody = bodyText.toLowerCase();
 
@@ -158,7 +162,19 @@ async function scrapeSingleTab(
         });
       }
 
-      // Score candidates by strict whole-word query token overlap (prefer tightest matching card)
+      // Extract numeric+unit key specs from original query (e.g. "120 tablets", "500g", "650mg", "1kg", "100ml")
+      const specMatches = [
+        ...specQuery
+          .toLowerCase()
+          .matchAll(/\b(\d+(?:\.\d+)?)\s*(tablets?|tabs?|capsules?|caps?|strips?|pcs?|gm|g|kg|ml|l|ltr|mg|mcg|s)\b/gi),
+      ];
+      const expectedSpecs = specMatches.map((m) => ({
+        num: m[1],
+        unit: m[2].toLowerCase().replace(/s$/, ""),
+        raw: `${m[1]} ${m[2]}`,
+      }));
+
+      // Score candidates by strict whole-word query token overlap + exact pack/weight/power match bonus
       let bestCard: HTMLElement | null = null;
       let bestScore = 0;
       let bestLen = Infinity;
@@ -169,11 +185,18 @@ async function scrapeSingleTab(
         const hits = tokens.filter((t) => {
           const escaped = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
           const re = /^\d+$/.test(t)
-            ? new RegExp(`\\b${escaped}(?:\\s*(?:g|gm|gram|grams|kg|ml|l|mg))?\\b`, "i")
+            ? new RegExp(`\\b${escaped}(?:\\s*(?:g|gm|gram|grams|kg|ml|l|mg|tablets?|tabs?))?\\b`, "i")
             : new RegExp(`\\b${escaped}\\b`, "i");
           return re.test(txt);
         }).length;
-        const score = tokens.length > 0 ? hits / tokens.length : 0;
+        let score = tokens.length > 0 ? hits / tokens.length : 0;
+        // Bonus if exact requested pack size / weight / power is present in card text
+        if (expectedSpecs.length > 0) {
+          const specHits = expectedSpecs.filter((sp) =>
+            new RegExp(`\\b${sp.num}\\s*(?:${sp.unit}s?|tab|tablets?|cap|capsules?)?\\b`, "i").test(txt)
+          ).length;
+          if (specHits === expectedSpecs.length) score += 0.35;
+        }
         const minRequired = Math.max(1, Math.ceil(tokens.length * 0.7));
         const hasCoreToken = tokens
           .slice(0, 2)
@@ -277,6 +300,25 @@ async function scrapeSingleTab(
           ? rawImg
           : undefined;
 
+      // Check if matched card's pack size / weight / power differs from requested spec
+      let specMismatch = false;
+      let specNote: string | undefined;
+      if (expectedSpecs.length > 0) {
+        const titleLower = (titleLine || cardText).toLowerCase();
+        const cardSpecs = [
+          ...titleLower.matchAll(/\b(\d+(?:\.\d+)?)\s*(tablets?|tabs?|capsules?|caps?|strips?|pcs?|gm|g|kg|ml|l|ltr|mg|mcg|s)\b/gi),
+        ];
+        for (const exp of expectedSpecs) {
+          const hasExact = new RegExp(`\\b${exp.num}\\s*(?:${exp.unit}s?|tab|cap)?\\b`, "i").test(titleLower);
+          if (!hasExact && cardSpecs.length > 0) {
+            const foundSpec = `${cardSpecs[0][1]} ${cardSpecs[0][2]}`;
+            specMismatch = true;
+            specNote = `${foundSpec} vs ${exp.raw}`;
+            break;
+          }
+        }
+      }
+
       return {
         status: "ok" as const,
         price: sellingPrice,
@@ -286,8 +328,12 @@ async function scrapeSingleTab(
         imageUrl,
         offerText: offerLine?.slice(0, 70),
         inStock: !outOfStock,
+        specMismatch,
+        specNote,
       };
-    }, query);
+    },
+    { rawQuery: query, specQuery: fullSpecQuery || query }
+  );
 
     return { platformId: target.id, ...extracted };
   } catch (err) {
@@ -361,13 +407,13 @@ export async function POST(req: NextRequest) {
     const encodedShort = encodeURIComponent(shortQuery);
 
     const scrapeWithFallback = async (target: ScrapeTarget): Promise<ScrapedPlatformResult> => {
-      const first = await scrapeSingleTab(context, target, query);
+      const first = await scrapeSingleTab(context, target, query, query);
       if (first.status === "not_found" && shortQuery && shortQuery.toLowerCase() !== query.toLowerCase()) {
         const fallbackUrl = target.searchUrl.includes(encodedRaw)
           ? target.searchUrl.replace(encodedRaw, encodedShort)
           : target.searchUrl;
         if (fallbackUrl !== target.searchUrl) {
-          return scrapeSingleTab(context, { ...target, searchUrl: fallbackUrl }, shortQuery);
+          return scrapeSingleTab(context, { ...target, searchUrl: fallbackUrl }, shortQuery, query);
         }
       }
       return first;

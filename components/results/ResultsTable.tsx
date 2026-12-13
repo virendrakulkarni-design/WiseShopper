@@ -453,6 +453,11 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
                             {r.liveTitle}
                           </div>
                         )}
+                        {r.specMismatch && (
+                          <div style={{ fontSize: 10.5, color: "#fbbf24", fontWeight: 700, marginTop: 2 }}>
+                            ⚠️ Pack/Spec differs ({r.specNote})
+                          </div>
+                        )}
                         {r.liveOffer && (
                           <div style={{ fontSize: 10.5, color: "#fbbf24", fontWeight: 600, marginTop: 1 }}>
                             🏷️ {r.liveOffer}

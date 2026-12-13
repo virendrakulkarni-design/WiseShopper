@@ -69,6 +69,8 @@ export interface SearchResult {
   priceSource: "verified_invoice" | "user_pinned" | "live_scraped" | "unverified";
   liveOffer?: string;
   liveTitle?: string;
+  specMismatch?: boolean;
+  specNote?: string;
 }
 
 const platforms: Platform[] = platformsData as Platform[];
@@ -384,6 +386,10 @@ export function rankResults(results: SearchResult[]): SearchResult[] {
       return a.priceVerified ? -1 : 1;
     }
     if (a.priceVerified && b.priceVerified) {
+      // Exact brand/weight/pack-size matches always rank ahead of mismatched pack/spec results
+      if (Boolean(a.specMismatch) !== Boolean(b.specMismatch)) {
+        return a.specMismatch ? 1 : -1;
+      }
       const costDiff = a.totalCost - b.totalCost;
       if (Math.abs(costDiff) < 5) return b.rating - a.rating;
       return costDiff;
@@ -391,7 +397,7 @@ export function rankResults(results: SearchResult[]): SearchResult[] {
     return b.rating - a.rating;
   });
 
-  if (sorted[0]?.priceVerified) {
+  if (sorted[0]?.priceVerified && !sorted[0]?.specMismatch) {
     sorted[0].badge = sorted[0].priceSource === "verified_invoice"
       ? "✓ Verified Invoice • Best"
       : "🏆 Best Value";

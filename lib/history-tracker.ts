@@ -275,12 +275,17 @@ function hasVariantConflict(queryLower: string, recordLower: string): boolean {
     const inQuery = re.test(queryLower);
     const inRecord = re.test(recordLower);
     if (inQuery !== inRecord) {
-      // Allow "classic" or "regular" if query didn't specify any modifier,
-      // but strict conflict for dietary/form modifiers like unsalted, sugar free, chocolate, vanilla, cr, plus, etc.
       if (["unsalted", "salted", "sugar free", "diet", "zero", "decaf", "chocolate", "vanilla", "cr", "plus", "forte", "sr", "green", "brown", "active", "gold", "lite"].includes(mod)) {
         return true;
       }
     }
+  }
+  const specRe = /\b(\d+(?:\.\d+)?)\s*(tablets?|tabs?|capsules?|caps?|strips?|pcs?|gm|g|kg|ml|l|ltr|mg|mcg|s)\b/gi;
+  const qSpecs = [...queryLower.matchAll(specRe)].map((m) => `${m[1]}${m[2].replace(/s$/, "").replace(/^gm$/, "g")}`);
+  const rSpecs = [...recordLower.matchAll(specRe)].map((m) => `${m[1]}${m[2].replace(/s$/, "").replace(/^gm$/, "g")}`);
+  if (qSpecs.length > 0 && rSpecs.length > 0) {
+    const hasCommon = qSpecs.some((qs) => rSpecs.includes(qs));
+    if (!hasCommon) return true;
   }
   return false;
 }

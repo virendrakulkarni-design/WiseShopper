@@ -597,7 +597,7 @@ export const OrderSyncModal: React.FC<OrderSyncModalProps> = ({
               <div style={{ display: "flex", gap: 6, marginBottom: 12, flexWrap: "wrap", alignItems: "center" }}>
                 <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Time Range:</span>
                 {[
-                  { id: "all-recent", label: "2026 + 2025" },
+                  { id: "all-recent", label: "All Years (2026–2024)" },
                   { id: "months-3", label: "Past 3 Months" },
                   { id: "year-2026", label: "2026" },
                   { id: "year-2025", label: "2025" },

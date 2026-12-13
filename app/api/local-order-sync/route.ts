@@ -206,9 +206,12 @@ export async function POST(req: NextRequest) {
     const timeFiltersToRun =
       platform === "amazon"
         ? timeFilter === "all-recent"
-          ? ["year-2026", "year-2025"]
+          ? ["year-2026", "year-2025", "year-2024"]
           : [timeFilter]
         : [undefined];
+
+    const applySinceDateCutoff =
+      Boolean(sinceDate) && (platform !== "amazon" || timeFilter === "months-3") && maxPages < 10;
 
     for (const tf of timeFiltersToRun) {
       if (platform === "amazon" && tf) {
@@ -493,7 +496,7 @@ export async function POST(req: NextRequest) {
           r.date && !Number.isNaN(Date.parse(r.date))
             ? new Date(Date.parse(r.date)).toISOString().slice(0, 10)
             : "";
-        if (sinceDate && isoDate && isoDate < sinceDate) continue;
+        if (applySinceDateCutoff && isoDate && isoDate < sinceDate) continue;
 
         if (!globalSeen.has(key)) {
           globalSeen.add(key);
@@ -505,8 +508,8 @@ export async function POST(req: NextRequest) {
         fallbackChunks.push(pageData.bodyText);
       }
 
-      // Incremental stop: if we already have a checkpoint and this page yielded 0 new orders, stop paginating
-      if ((sinceDate || knownIdSet.size > 0) && pageData.structured.length > 0 && newOnThisPage === 0 && pageItemsBefore >= 0) {
+      // Incremental stop: only stop early on recent-only syncs when a page yields 0 new orders
+      if (applySinceDateCutoff && pageData.structured.length > 0 && newOnThisPage === 0) {
         break;
       }
 

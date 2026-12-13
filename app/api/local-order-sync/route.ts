@@ -14,7 +14,7 @@ const ORDER_URLS: Record<OrderPlatform, string> = {
   amazon: "https://www.amazon.in/your-orders/orders",
   flipkart: "https://www.flipkart.com/account/orders",
   dmart: "https://www.dmart.in/orders",
-  medplus: "https://www.medplusmart.com",
+  medplus: "https://www.medplusmart.com/ordersHistory",
   davaindia: "https://www.davaindia.com/me/orders",
 };
 

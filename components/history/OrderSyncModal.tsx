@@ -109,7 +109,7 @@ const PLATFORM_META: Record<
     label: "MedPlus",
     icon: "🩺",
     displayName: "MedPlus",
-    ordersUrl: "https://www.medplusmart.com",
+    ordersUrl: "https://www.medplusmart.com/ordersHistory",
     sourceTag: "medplus_sync",
     accent: "#009EE3",
     csvHint: "Upload a CSV or JSON file of your MedPlus medicine orders.",

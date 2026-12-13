@@ -131,11 +131,15 @@ export async function POST(req: NextRequest) {
 
           const url = window.location.href.toLowerCase();
           const text = document.body?.innerText || "";
-          const hasLoginInput = Boolean(
-            document.querySelector(
+          const hasLoginInput = Array.from(
+            document.querySelectorAll(
               "input[type='password'], input[placeholder*='OTP' i], input[placeholder*='mobile number' i]"
             )
-          );
+          ).some((el) => {
+            const h = el as HTMLElement;
+            const rect = h.getBoundingClientRect();
+            return h.offsetParent !== null && rect.width > 0 && rect.height > 0;
+          });
           const isLoginPage =
             url.includes("/ap/signin") ||
             url.includes("/ap/mfa") ||
@@ -212,6 +216,27 @@ export async function POST(req: NextRequest) {
             await page.waitForTimeout(1200);
           }
         }
+      }
+
+      // Auto-expand order detail accordions/buttons on MedPlus & DavaIndia before reading DOM
+      if (platform === "medplus" || platform === "davaindia") {
+        await page
+          .evaluate(() => {
+            const btns = Array.from(
+              document.querySelectorAll("button, a")
+            ).filter((el) =>
+              /^(view\s*details?|order\s*details?|show\s*items?|view\s*items?|more\s*details?)$/i.test(
+                (el.textContent || "").trim()
+              )
+            );
+            btns.slice(0, 12).forEach((b) => {
+              try {
+                (b as HTMLElement).click();
+              } catch {}
+            });
+          })
+          .catch(() => {});
+        await page.waitForTimeout(1200);
       }
 
       if (platform === "davaindia") {
@@ -369,6 +394,56 @@ export async function POST(req: NextRequest) {
               orderId: oidMatch?.[1],
               specification: "Flipkart Order",
             });
+          }
+        } else if (plat === "medplus") {
+          const cards = Array.from(
+            document.querySelectorAll("[class*='order' i], table tbody tr, .card")
+          ).filter((el) => /(?:₹|Rs\.?)\s*\d+/i.test((el as HTMLElement).innerText || ""));
+
+          for (const card of cards) {
+            const txt = (card as HTMLElement).innerText || "";
+            if (txt.length < 10 || txt.length > 3000) continue;
+            const oidMatch = txt.match(/(?:Order\s*(?:ID|#|No\.?)[:\s#]*)([A-Z0-9-]{5,})/i);
+            const dateMatch = txt.match(
+              /(\d{1,2}[-\/\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d{1,2})[-\/\s]\d{2,4}|\d{4}-\d{2}-\d{2})/i
+            );
+            const priceMatch = txt.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
+            const cardPrice = priceMatch ? Math.round(parseFloat(priceMatch[1].replace(/,/g, ""))) : 0;
+
+            const prodLinks = Array.from(
+              card.querySelectorAll("a[href*='/product'], a[href*='/medicine'], [class*='product' i] [class*='name' i], [class*='itemName' i]")
+            );
+            if (prodLinks.length > 0) {
+              for (const pl of prodLinks) {
+                const name = (pl.textContent || "").replace(/\s+/g, " ").trim();
+                if (name.length < 3) continue;
+                results.push({
+                  item: name,
+                  price: cardPrice,
+                  date: dateMatch?.[1] || "",
+                  orderId: oidMatch?.[1],
+                  specification: "MedPlus Order",
+                });
+              }
+            } else {
+              const lines = txt.split(/\n/).map((l) => l.trim()).filter(Boolean);
+              const candidate = lines.find(
+                (l) =>
+                  l.length >= 4 &&
+                  l.length <= 140 &&
+                  /[a-zA-Z]{3,}/.test(l) &&
+                  !/^(order|date|status|total|amount|delivered|completed|cancelled|pending|view|reorder|invoice|₹|rs\.?)/i.test(l)
+              );
+              if (candidate && cardPrice > 0) {
+                results.push({
+                  item: candidate,
+                  price: cardPrice,
+                  date: dateMatch?.[1] || "",
+                  orderId: oidMatch?.[1],
+                  specification: "MedPlus Order",
+                });
+              }
+            }
           }
         }
 

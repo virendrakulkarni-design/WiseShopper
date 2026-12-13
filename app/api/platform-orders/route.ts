@@ -430,12 +430,11 @@ function parseGenericOrderText(text: string, platform: OrderPlatform): Extracted
     }
 
     if (
-      i + 1 < lines.length &&
       /[a-zA-Z]{3,}/.test(line) &&
-      !/^(?:₹|Rs\.?)/i.test(line) &&
-      /^(?:₹|Rs\.?)\s*\d+/i.test(lines[i + 1])
+      !/^(?:₹|Rs\.?)/i.test(line)
     ) {
-      const nextPrice = lines[i + 1].match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
+      const lookahead = lines.slice(i + 1, Math.min(i + 4, lines.length)).join(" ");
+      const nextPrice = lookahead.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
       if (nextPrice) {
         const price = Math.round(parseFloat(nextPrice[1].replace(/,/g, "")));
         const item = normalizeItem(
@@ -448,7 +447,6 @@ function parseGenericOrderText(text: string, platform: OrderPlatform): Extracted
           platform
         );
         if (item) results.push(item);
-        i++;
       }
     }
   }

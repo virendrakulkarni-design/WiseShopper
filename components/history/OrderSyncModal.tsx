@@ -138,6 +138,7 @@ export const OrderSyncModal: React.FC<OrderSyncModalProps> = ({
   const [platform, setPlatform] = useState<OrderPlatform>(initialPlatform);
   const [activeTab, setActiveTab] = useState<"auto" | "paste" | "file" | "image">("auto");
   const [maxPages, setMaxPages] = useState<number>(5);
+  const [amazonTimeFilter, setAmazonTimeFilter] = useState<string>("all-recent");
   const [incrementalOnly, setIncrementalOnly] = useState<boolean>(true);
   const [checkpoint, setCheckpoint] = useState<SyncCheckpoint | null>(null);
   const [rawInput, setRawInput] = useState("");
@@ -190,6 +191,7 @@ export const OrderSyncModal: React.FC<OrderSyncModalProps> = ({
         body: JSON.stringify({
           platform,
           maxPages,
+          timeFilter: platform === "amazon" ? amazonTimeFilter : undefined,
           sinceDate: incrementalOnly ? checkpoint?.latestOrderDate : undefined,
           knownOrderIds: incrementalOnly ? checkpoint?.knownOrderIds : undefined,
         }),
@@ -591,6 +593,29 @@ export const OrderSyncModal: React.FC<OrderSyncModalProps> = ({
                 </button>
               ))}
             </div>
+            {platform === "amazon" && (
+              <div style={{ display: "flex", gap: 6, marginBottom: 12, flexWrap: "wrap", alignItems: "center" }}>
+                <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Time Range:</span>
+                {[
+                  { id: "all-recent", label: "2026 + 2025" },
+                  { id: "months-3", label: "Past 3 Months" },
+                  { id: "year-2026", label: "2026" },
+                  { id: "year-2025", label: "2025" },
+                  { id: "year-2024", label: "2024" },
+                ].map((tf) => (
+                  <button
+                    key={tf.id}
+                    type="button"
+                    className={amazonTimeFilter === tf.id ? "btn-primary" : "btn-secondary"}
+                    style={{ fontSize: 11, padding: "4px 9px" }}
+                    onClick={() => setAmazonTimeFilter(tf.id)}
+                    disabled={isExtracting}
+                  >
+                    {tf.label}
+                  </button>
+                ))}
+              </div>
+            )}
             <button
               className="btn-primary"
               onClick={handleAutoBrowserSync}

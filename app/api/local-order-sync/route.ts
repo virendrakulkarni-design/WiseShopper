@@ -52,6 +52,7 @@ export async function POST(req: NextRequest) {
     maxPages?: number;
     sinceDate?: string;
     knownOrderIds?: string[];
+    timeFilter?: string;
   } = {};
   try {
     body = await req.json();
@@ -62,6 +63,7 @@ export async function POST(req: NextRequest) {
   const maxPages = Math.min(10, Math.max(1, Number(body.maxPages) || 5));
   const sinceDate = (body.sinceDate || "").slice(0, 10);
   const knownIdSet = new Set((body.knownOrderIds || []).map((id) => String(id).trim()));
+  const timeFilter = body.timeFilter || "all-recent";
 
   const platform: OrderPlatform =
     body.platform === "flipkart" ||
@@ -201,7 +203,23 @@ export async function POST(req: NextRequest) {
     const globalSeen = new Set<string>();
     const fallbackChunks: string[] = [];
 
-    for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
+    const timeFiltersToRun =
+      platform === "amazon"
+        ? timeFilter === "all-recent"
+          ? ["year-2026", "year-2025"]
+          : [timeFilter]
+        : [undefined];
+
+    for (const tf of timeFiltersToRun) {
+      if (platform === "amazon" && tf) {
+        const targetUrl = `https://www.amazon.in/your-orders/orders?timeFilter=${encodeURIComponent(tf)}`;
+        if (!page.url().includes(`timeFilter=${tf}`)) {
+          await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 20000 }).catch(() => {});
+          await page.waitForTimeout(1500);
+        }
+      }
+
+      for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
       // Auto-scroll and click Load More / Show More (including inner scroll containers)
       if (platform !== "amazon") {
         for (let s = 0; s < 6; s++) {
@@ -503,6 +521,7 @@ export async function POST(req: NextRequest) {
 
       await nextBtn.click().catch(() => {});
       await page.waitForTimeout(1800);
+      }
     }
 
     await context.close().catch(() => {});

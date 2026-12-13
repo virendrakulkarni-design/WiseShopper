@@ -17,6 +17,7 @@ interface ResultsTableProps {
   onExportCsv: () => void;
   pincode: string;
   onPinPrice?: (itemId: string, platformId: string, price: number, mrp?: number) => void;
+  storeStatusMap?: Record<string, "pending" | "ok" | "not_found" | "blocked" | "error">;
 }
 
 const SORT_FIELDS: { field: SortField; label: string; icon: string; defaultDir: "asc" | "desc" }[] = [
@@ -51,6 +52,7 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
   onExportCsv,
   pincode,
   onPinPrice,
+  storeStatusMap = {},
 }) => {
   const [sortCriteria, setSortCriteria] = useState<SortCriteria[]>([]);
   const [filterFreeOnly, setFilterFreeOnly] = useState(false);
@@ -421,9 +423,9 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
           </aside>
         )}
 
-        <div style={{ flex: 1, minWidth: 0, overflowX: "auto" }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
           {/* Results Table */}
-          <table className="results-table" style={{ fontSize: 12.5 }}>
+          <table className="results-table" style={{ fontSize: 12, width: "100%" }}>
         <thead>
           <tr>
             <th>Store / Platform</th>
@@ -553,8 +555,13 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
                           </div>
                         )}
                       </>
+                    ) : storeStatusMap[r.platform.id] === "pending" ? (
+                      <div style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-muted)" }}>
+                        <span className="spinner" style={{ width: 13, height: 13 }} />
+                        <span>Checking…</span>
+                      </div>
                     ) : (
-                      <div>
+                      <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "nowrap" }}>
                         <a
                           href={r.searchUrl}
                           target="_blank"
@@ -562,16 +569,14 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
                           style={{
                             color: "var(--accent-primary)",
                             fontWeight: 600,
-                            fontSize: 12.5,
+                            fontSize: 12,
                             textDecoration: "none",
-                            display: "inline-block",
+                            whiteSpace: "nowrap",
                           }}
+                          title="Open store search page in a new tab"
                         >
-                          Check Live Price ↗
+                          Check ↗
                         </a>
-                        <div style={{ fontSize: 10.5, color: "var(--text-muted)", marginTop: 2 }}>
-                          Live site price not scraped
-                        </div>
                         {onPinPrice && pinningKey !== `${currentItem.id}::${r.platform.id}` && (
                           <button
                             type="button"
@@ -579,19 +584,20 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
                               setPinningKey(`${currentItem.id}::${r.platform.id}`);
                               setPinPriceInput("");
                             }}
+                            title="Pin live price manually"
                             style={{
-                              marginTop: 4,
-                              fontSize: 10.5,
-                              padding: "2px 7px",
-                              borderRadius: 8,
+                              fontSize: 11,
+                              padding: "1px 6px",
+                              borderRadius: 6,
                               border: "1px solid var(--border-accent)",
                               background: "rgba(59,130,246,0.08)",
                               color: "var(--accent-primary)",
                               cursor: "pointer",
                               fontWeight: 600,
+                              lineHeight: 1.4,
                             }}
                           >
-                            📌 Pin Live Price
+                            📌
                           </button>
                         )}
                       </div>

@@ -780,7 +780,7 @@ export default function WiseShopper() {
 
       {/* RESULTS VIEW */}
       {view === "results" && (
-        <section className="results-section">
+        <section className="results-section" style={{ maxWidth: "96vw", width: "100%" }}>
           <div className="results-header">
             <div>
               <div className="results-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -919,6 +919,7 @@ export default function WiseShopper() {
             onExportCsv={exportCartCsv}
             pincode={location.pincode}
             onPinPrice={handlePinPrice}
+            storeStatusMap={Object.fromEntries(storeFetchGrid.map((s) => [s.id, s.status]))}
           />
 
           {/* Cart Optimizer Section */}

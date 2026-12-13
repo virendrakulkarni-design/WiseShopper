@@ -119,7 +119,7 @@ const PLATFORM_META: Record<
     label: "DavaIndia",
     icon: "💊",
     displayName: "DavaIndia",
-    ordersUrl: "https://www.davaindia.com",
+    ordersUrl: "https://www.davaindia.com/me/orders",
     sourceTag: "davaindia_sync",
     accent: "#10b981",
     csvHint: "Upload a CSV or JSON file of your DavaIndia generic medicine orders.",

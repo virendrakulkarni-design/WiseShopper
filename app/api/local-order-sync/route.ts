@@ -15,7 +15,7 @@ const ORDER_URLS: Record<OrderPlatform, string> = {
   flipkart: "https://www.flipkart.com/account/orders",
   dmart: "https://www.dmart.in/orders",
   medplus: "https://www.medplusmart.com",
-  davaindia: "https://www.davaindia.com",
+  davaindia: "https://www.davaindia.com/me/orders",
 };
 
 async function launchPersistentBrowser() {

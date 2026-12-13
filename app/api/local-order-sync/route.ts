@@ -100,13 +100,47 @@ export async function POST(req: NextRequest) {
 
       const state = await page
         .evaluate((plat: string) => {
+          const w = window as unknown as { __wsExtractNow?: boolean };
+          if (!document.getElementById("ws-extract-btn") && document.body) {
+            const btn = document.createElement("button");
+            btn.id = "ws-extract-btn";
+            btn.textContent = "✅ WiseShopper: Extract Orders Now";
+            Object.assign(btn.style, {
+              position: "fixed",
+              top: "14px",
+              right: "14px",
+              zIndex: "2147483647",
+              padding: "10px 16px",
+              borderRadius: "10px",
+              border: "none",
+              background: "#16a34a",
+              color: "#ffffff",
+              fontWeight: "700",
+              fontSize: "13px",
+              cursor: "pointer",
+              boxShadow: "0 4px 16px rgba(0,0,0,0.35)",
+            });
+            btn.onclick = () => {
+              w.__wsExtractNow = true;
+              btn.textContent = "⏳ Extracting...";
+            };
+            document.body.appendChild(btn);
+          }
+
+          if (w.__wsExtractNow) return { ready: true };
+
           const url = window.location.href.toLowerCase();
           const text = document.body?.innerText || "";
+          const hasLoginInput = Boolean(
+            document.querySelector(
+              "input[type='password'], input[placeholder*='OTP' i], input[placeholder*='mobile number' i]"
+            )
+          );
           const isLoginPage =
             url.includes("/ap/signin") ||
             url.includes("/ap/mfa") ||
             url.includes("/login") ||
-            /sign in|enter mobile number|request otp/i.test(text.slice(0, 400));
+            hasLoginInput;
 
           if (isLoginPage) return { ready: false };
 
@@ -122,13 +156,15 @@ export async function POST(req: NextRequest) {
               (/Delivered/i.test(text) && /(?:₹|Rs\.?)\s*\d+/.test(text));
             return { ready: hasOrders };
           }
-          // For MedPlus, DavaIndia, DMart: wait until user is on an Orders page (not homepage/login)
+          // For MedPlus, DavaIndia, DMart: wait until user is on an Orders page with order content
           const onOrdersUrl = /order|purchase/i.test(url);
           const hasOrderSignals =
-            /(?:order\s*(?:id|#|no\.?|date|placed|history)|ordered\s+on|delivered\s+on|my\s+orders)/i.test(
+            /(?:order|invoice|reorder|delivered|dispatched|cancelled|completed|prescription|history)/i.test(
               text
-            ) && /(?:₹|Rs\.?)\s*\d+/.test(text);
-          return { ready: onOrdersUrl && hasOrderSignals };
+            ) && /(?:₹|Rs\.?|INR|\d+\.\d{2})/i.test(text);
+          const hasOrderNodes =
+            document.querySelectorAll("table tbody tr, [class*='order' i]").length >= 2;
+          return { ready: onOrdersUrl && (hasOrderSignals || hasOrderNodes) && text.length > 120 };
         }, platform)
         .catch(() => ({ ready: false }));
 

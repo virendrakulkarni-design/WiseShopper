@@ -172,10 +172,11 @@ async function scrapeSingleTab(
           return re.test(txt);
         }).length;
         const score = tokens.length > 0 ? hits / tokens.length : 0;
-        const minRequired = Math.max(1, Math.ceil(tokens.length * 0.6));
-        const hasFirstToken =
-          tokens.length > 0 && new RegExp(`\\b${tokens[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(txt);
-        if (hasFirstToken && hits >= minRequired && (score > bestScore || (score === bestScore && txt.length < bestLen))) {
+        const minRequired = Math.max(1, Math.ceil(tokens.length * 0.5));
+        const hasCoreToken = tokens
+          .slice(0, 2)
+          .some((t) => new RegExp(`\\b${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(txt));
+        if (hasCoreToken && hits >= minRequired && (score > bestScore || (score === bestScore && txt.length < bestLen))) {
           bestScore = score;
           bestLen = txt.length;
           bestCard = el;
@@ -270,6 +271,18 @@ async function scrapeSingleTab(
   }
 }
 
+function buildShortCoreQuery(rawQuery: string): string {
+  const cleaned = rawQuery
+    .replace(/,.*$/, "")
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\b(?:pharmaceuticals?|pharma|pvt|ltd|tablets?|capsules?|strips?|pack|green|white|red|blue|ml|gm|kg)\b/gi, " ")
+    .replace(/[-–|/]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const words = cleaned.split(/\s+/).filter((w) => !/^\d+$/.test(w));
+  return words.slice(0, 3).join(" ").trim();
+}
+
 export async function POST(req: NextRequest) {
   if (process.env.VERCEL) {
     return NextResponse.json({
@@ -313,12 +326,27 @@ export async function POST(req: NextRequest) {
       locale: "en-IN",
     });
 
+    const shortQuery = buildShortCoreQuery(query);
+    const encodedRaw = encodeURIComponent(query);
+    const encodedShort = encodeURIComponent(shortQuery);
+
     const results: ScrapedPlatformResult[] = [];
     // Run in batches of 3 tabs at a time and close each tab right after reading
     for (let i = 0; i < platforms.length; i += 3) {
       const batch = platforms.slice(i, i + 3);
       const batchResults = await Promise.all(
-        batch.map((target) => scrapeSingleTab(context, target, query))
+        batch.map(async (target) => {
+          const first = await scrapeSingleTab(context, target, query);
+          if (first.status === "not_found" && shortQuery && shortQuery.toLowerCase() !== query.toLowerCase()) {
+            const fallbackUrl = target.searchUrl.includes(encodedRaw)
+              ? target.searchUrl.replace(encodedRaw, encodedShort)
+              : target.searchUrl;
+            if (fallbackUrl !== target.searchUrl) {
+              return scrapeSingleTab(context, { ...target, searchUrl: fallbackUrl }, shortQuery);
+            }
+          }
+          return first;
+        })
       );
       results.push(...batchResults);
     }

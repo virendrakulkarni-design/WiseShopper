@@ -113,11 +113,18 @@ function parseStoredHistory(): PurchaseRecord[] {
       dynamicTyping: true,
       skipEmptyLines: true,
     });
-    return (parsed.data || []).map((r) => ({
-      ...r,
-      orderId: r.orderId ? String(r.orderId) : undefined,
-      pincode: r.pincode ? String(r.pincode) : "",
-    }));
+    return (parsed.data || [])
+      .filter(
+        (r) =>
+          !/^(track order|product details?|price information|download invoices?|products?)$/i.test(
+            (r.item || "").trim()
+          )
+      )
+      .map((r) => ({
+        ...r,
+        orderId: r.orderId ? String(r.orderId) : undefined,
+        pincode: r.pincode ? String(r.pincode) : "",
+      }));
   } catch {
     return [];
   }

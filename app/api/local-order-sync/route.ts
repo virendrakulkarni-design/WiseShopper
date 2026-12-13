@@ -304,22 +304,50 @@ export async function POST(req: NextRequest) {
                 const date = body.match(/(\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4})/i)?.[1] || "";
                 const items: Array<{ item: string; price: number; date: string; orderId?: string; specification: string }> = [];
 
-                const imgs = Array.from(document.querySelectorAll("img[alt]"));
-                for (const img of imgs) {
-                  const alt = (img.getAttribute("alt") || "").trim();
-                  if (alt.length < 4 || /^(logo|icon|avatar|dava|banner|chat|close|arrow)/i.test(alt)) continue;
-                  const parentEl = img.closest("div, li, tr") as HTMLElement | null;
-                  const parentTxt = (parentEl?.parentElement?.innerText || parentEl?.innerText || "");
+                const noiseRe =
+                  /^(Order|Total|Track|Product\s+Details?|Price\s+Information|Download|Invoices?|Products?|My\s+|Dava|Hello|Patients|Refer|Consult|Need|Hey\s+there|Delivery|Shipping|Payment|Billing|Address|Summary|Status|Quantity|Qty|MRP|Discount|Subtotal|Grand\s+Total|Tax|GST|Free|₹|Rs\.?)/i;
+
+                // 1. Prefer product links / product name elements inside the order detail view
+                const prodEls = Array.from(
+                  document.querySelectorAll(
+                    "a[href*='/product'], a[href*='/medicine'], [class*='product' i] [class*='name' i], [class*='product' i] p, [class*='product' i] h3, [class*='product' i] h4"
+                  )
+                );
+                for (const el of prodEls) {
+                  const name = (el.textContent || "").replace(/\s+/g, " ").trim();
+                  if (name.length < 4 || name.length > 140 || noiseRe.test(name)) continue;
+                  const parentTxt = ((el.closest("div, li, tr") as HTMLElement | null)?.innerText || "");
                   const pMatch = parentTxt.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
                   const price = pMatch ? Math.round(parseFloat(pMatch[1].replace(/,/g, ""))) : 0;
-                  items.push({ item: alt, price, date, orderId: oid, specification: "DavaIndia Order" });
+                  items.push({ item: name, price, date, orderId: oid, specification: "DavaIndia Order" });
                 }
 
+                // 2. Fallback to product img[alt] if not generic
+                if (items.length === 0) {
+                  const imgs = Array.from(document.querySelectorAll("img[alt]"));
+                  for (const img of imgs) {
+                    const alt = (img.getAttribute("alt") || "").trim();
+                    if (
+                      alt.length < 4 ||
+                      /^(logo|icon|avatar|dava|banner|chat|close|arrow|product|image|thumb)/i.test(alt) ||
+                      noiseRe.test(alt)
+                    ) {
+                      continue;
+                    }
+                    const parentEl = img.closest("div, li, tr") as HTMLElement | null;
+                    const parentTxt = (parentEl?.parentElement?.innerText || parentEl?.innerText || "");
+                    const pMatch = parentTxt.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
+                    const price = pMatch ? Math.round(parseFloat(pMatch[1].replace(/,/g, ""))) : 0;
+                    items.push({ item: alt, price, date, orderId: oid, specification: "DavaIndia Order" });
+                  }
+                }
+
+                // 3. Last-resort text scan (strictly excluding UI headings/buttons)
                 if (items.length === 0) {
                   const lines = body.split(/\n/).map((l) => l.trim()).filter(Boolean);
                   for (let i = 0; i < lines.length; i++) {
                     const l = lines[i];
-                    if (/^(Order|Total|Track|My |Dava|Hello|Patients|Refer|Consult|Need|Hey there|₹|Rs\.?)/i.test(l)) continue;
+                    if (noiseRe.test(l)) continue;
                     if (l.length >= 5 && l.length <= 140 && /[a-zA-Z]{3,}/.test(l)) {
                       const next = lines.slice(i + 1, i + 4).join(" ");
                       const pm = next.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);

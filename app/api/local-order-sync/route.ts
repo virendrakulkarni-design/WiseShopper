@@ -160,15 +160,12 @@ export async function POST(req: NextRequest) {
               (/Delivered/i.test(text) && /(?:₹|Rs\.?)\s*\d+/.test(text));
             return { ready: hasOrders };
           }
-          // For MedPlus, DavaIndia, DMart: wait until user is on an Orders page with order content
+          // For MedPlus, DavaIndia, DMart: if on an Orders URL and not on login, allow extraction once content settles
           const onOrdersUrl = /order|purchase/i.test(url);
-          const hasOrderSignals =
-            /(?:order|invoice|reorder|delivered|dispatched|cancelled|completed|prescription|history)/i.test(
-              text
-            ) && /(?:₹|Rs\.?|INR|\d+\.\d{2})/i.test(text);
-          const hasOrderNodes =
-            document.querySelectorAll("table tbody tr, [class*='order' i]").length >= 2;
-          return { ready: onOrdersUrl && (hasOrderSignals || hasOrderNodes) && text.length > 120 };
+          if (onOrdersUrl && text.length > 120) {
+            return { ready: true };
+          }
+          return { ready: false };
         }, platform)
         .catch(() => ({ ready: false }));
 
@@ -203,17 +200,26 @@ export async function POST(req: NextRequest) {
     const fallbackChunks: string[] = [];
 
     for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
-      // Auto-scroll to load lazy / infinite-scroll order cards (Flipkart, DavaIndia, MedPlus, DMart)
+      // Auto-scroll and click Load More / Show More (including inner scroll containers)
       if (platform !== "amazon") {
-        for (let s = 0; s < 3; s++) {
-          await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).catch(() => {});
-          await page.waitForTimeout(900);
+        for (let s = 0; s < 6; s++) {
+          await page
+            .evaluate(() => {
+              window.scrollTo(0, document.body.scrollHeight);
+              document.querySelectorAll("main, [class*='scroll' i], [class*='list' i]").forEach((el) => {
+                if (el.scrollHeight > el.clientHeight) {
+                  el.scrollTop = el.scrollHeight;
+                }
+              });
+            })
+            .catch(() => {});
+          await page.waitForTimeout(800);
           const loadMore = page
-            .locator("button:has-text('Show more'), button:has-text('Load more'), a:has-text('Load more')")
+            .locator("button:has-text('Show more'), button:has-text('Load more'), button:has-text('View more'), a:has-text('Load more')")
             .first();
-          if (await loadMore.isVisible({ timeout: 500 }).catch(() => false)) {
+          if (await loadMore.isVisible({ timeout: 400 }).catch(() => false)) {
             await loadMore.click().catch(() => {});
-            await page.waitForTimeout(1200);
+            await page.waitForTimeout(1100);
           }
         }
       }
@@ -395,23 +401,25 @@ export async function POST(req: NextRequest) {
               specification: "Flipkart Order",
             });
           }
-        } else if (plat === "medplus") {
+        } else if (plat === "medplus" || plat === "davaindia") {
           const cards = Array.from(
-            document.querySelectorAll("[class*='order' i], table tbody tr, .card")
-          ).filter((el) => /(?:₹|Rs\.?)\s*\d+/i.test((el as HTMLElement).innerText || ""));
+            document.querySelectorAll("[class*='order' i], table tbody tr, .card, [class*='Order' i]")
+          ).filter((el) => /(?:₹|Rs\.?|INR)\s*\d+/i.test((el as HTMLElement).innerText || ""));
 
           for (const card of cards) {
             const txt = (card as HTMLElement).innerText || "";
-            if (txt.length < 10 || txt.length > 3000) continue;
-            const oidMatch = txt.match(/(?:Order\s*(?:ID|#|No\.?)[:\s#]*)([A-Z0-9-]{5,})/i);
+            if (txt.length < 10 || txt.length > 4000) continue;
+            const oidMatch = txt.match(/(?:Order\s*(?:ID|#|No\.?)[:\s#]*)([A-Z0-9-]{4,})/i);
             const dateMatch = txt.match(
               /(\d{1,2}[-\/\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d{1,2})[-\/\s]\d{2,4}|\d{4}-\d{2}-\d{2})/i
             );
-            const priceMatch = txt.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
+            const priceMatch = txt.match(/(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d{1,2})?)/i);
             const cardPrice = priceMatch ? Math.round(parseFloat(priceMatch[1].replace(/,/g, ""))) : 0;
 
             const prodLinks = Array.from(
-              card.querySelectorAll("a[href*='/product'], a[href*='/medicine'], [class*='product' i] [class*='name' i], [class*='itemName' i]")
+              card.querySelectorAll(
+                "a[href*='/product'], a[href*='/medicine'], [class*='product' i] [class*='name' i], [class*='itemName' i], [class*='medicine' i]"
+              )
             );
             if (prodLinks.length > 0) {
               for (const pl of prodLinks) {
@@ -422,7 +430,7 @@ export async function POST(req: NextRequest) {
                   price: cardPrice,
                   date: dateMatch?.[1] || "",
                   orderId: oidMatch?.[1],
-                  specification: "MedPlus Order",
+                  specification: plat === "medplus" ? "MedPlus Order" : "DavaIndia Order",
                 });
               }
             } else {
@@ -440,7 +448,7 @@ export async function POST(req: NextRequest) {
                   price: cardPrice,
                   date: dateMatch?.[1] || "",
                   orderId: oidMatch?.[1],
-                  specification: "MedPlus Order",
+                  specification: plat === "medplus" ? "MedPlus Order" : "DavaIndia Order",
                 });
               }
             }

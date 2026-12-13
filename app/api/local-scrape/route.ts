@@ -163,6 +163,7 @@ async function scrapeSingleTab(
 
       for (const el of candidates) {
         const txt = (el.innerText || "").toLowerCase();
+        if (/showing results for|price range|sort by|filter by/i.test(txt)) continue;
         const hits = tokens.filter((t) => {
           const escaped = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
           const re = /^\d+$/.test(t)

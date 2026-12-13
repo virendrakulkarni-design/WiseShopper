@@ -14,8 +14,8 @@ const ORDER_URLS: Record<OrderPlatform, string> = {
   amazon: "https://www.amazon.in/your-orders/orders",
   flipkart: "https://www.flipkart.com/account/orders",
   dmart: "https://www.dmart.in/orders",
-  medplus: "https://www.medplusmart.com/myaccount/orders",
-  davaindia: "https://www.davaindia.com/my-account/orders",
+  medplus: "https://www.medplusmart.com",
+  davaindia: "https://www.davaindia.com",
 };
 
 async function launchPersistentBrowser() {
@@ -122,7 +122,13 @@ export async function POST(req: NextRequest) {
               (/Delivered/i.test(text) && /(?:₹|Rs\.?)\s*\d+/.test(text));
             return { ready: hasOrders };
           }
-          return { ready: /(?:₹|Rs\.?)\s*\d+/.test(text) && text.length > 200 };
+          // For MedPlus, DavaIndia, DMart: wait until user is on an Orders page (not homepage/login)
+          const onOrdersUrl = /order|purchase/i.test(url);
+          const hasOrderSignals =
+            /(?:order\s*(?:id|#|no\.?|date|placed|history)|ordered\s+on|delivered\s+on|my\s+orders)/i.test(
+              text
+            ) && /(?:₹|Rs\.?)\s*\d+/.test(text);
+          return { ready: onOrdersUrl && hasOrderSignals };
         }, platform)
         .catch(() => ({ ready: false }));
 

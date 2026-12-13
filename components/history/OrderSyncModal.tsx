@@ -109,7 +109,7 @@ const PLATFORM_META: Record<
     label: "MedPlus",
     icon: "🩺",
     displayName: "MedPlus",
-    ordersUrl: "https://www.medplusmart.com/myaccount/orders",
+    ordersUrl: "https://www.medplusmart.com",
     sourceTag: "medplus_sync",
     accent: "#009EE3",
     csvHint: "Upload a CSV or JSON file of your MedPlus medicine orders.",
@@ -119,11 +119,11 @@ const PLATFORM_META: Record<
     label: "DavaIndia",
     icon: "💊",
     displayName: "DavaIndia",
-    ordersUrl: "https://www.davaindia.com/my-account/orders",
+    ordersUrl: "https://www.davaindia.com",
     sourceTag: "davaindia_sync",
     accent: "#10b981",
     csvHint: "Upload a CSV or JSON file of your DavaIndia generic medicine orders.",
-    script: buildGenericScript("DavaIndia", '.woocommerce-orders-table__row, [class*="order"], tr, li'),
+    script: buildGenericScript("DavaIndia", '[class*="order"], [class*="Order"], tr, li'),
   },
 };
 
@@ -539,8 +539,8 @@ export const OrderSyncModal: React.FC<OrderSyncModalProps> = ({
             </div>
             <div style={{ fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.6, marginBottom: 12 }}>
               1. Click the button below to open <strong>{meta.ordersUrl}</strong> in a real Chrome/Edge window.<br />
-              2. Sign in once (OTP/2FA stays strictly inside your browser — WiseShopper never sees your password).<br />
-              3. WiseShopper auto-scrolls &amp; paginates up to <strong>{maxPages} page(s)</strong> to import your order history!
+              2. Sign in once (OTP/2FA stays strictly inside your browser) and open <strong>My Orders</strong> if not already there.<br />
+              3. WiseShopper detects your Orders page, auto-scrolls &amp; paginates up to <strong>{maxPages} page(s)</strong>, and imports your items!
             </div>
             {checkpoint && (
               <div

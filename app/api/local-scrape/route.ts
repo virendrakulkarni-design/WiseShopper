@@ -83,8 +83,32 @@ async function scrapeSingleTab(
       const tokens = rawQuery
         .toLowerCase()
         .replace(/(\d+)(gm|g|kg|ml|l|ltr)\b/gi, "$1 $2")
-        .split(/\s+/)
-        .filter((t) => t.length >= 2 && !["gm", "kg", "ml", "pack", "the", "and"].includes(t));
+        .split(/[^a-z0-9]+/)
+        .filter(
+          (t) =>
+            t.length >= 2 &&
+            ![
+              "gm",
+              "kg",
+              "ml",
+              "pack",
+              "the",
+              "and",
+              "for",
+              "with",
+              "tablets",
+              "tablet",
+              "capsules",
+              "capsule",
+              "strip",
+              "strips",
+              "pharmaceuticals",
+              "pharmaceutical",
+              "pharma",
+              "pvt",
+              "ltd",
+            ].includes(t)
+        );
 
       // Collect candidate product containers (structured selectors + fallback tight div cards)
       const selectors = [
@@ -147,9 +171,10 @@ async function scrapeSingleTab(
           return re.test(txt);
         }).length;
         const score = tokens.length > 0 ? hits / tokens.length : 0;
+        const minRequired = Math.max(1, Math.ceil(tokens.length * 0.6));
         const hasFirstToken =
           tokens.length > 0 && new RegExp(`\\b${tokens[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(txt);
-        if (hasFirstToken && hits >= tokens.length && (score > bestScore || (score === bestScore && txt.length < bestLen))) {
+        if (hasFirstToken && hits >= minRequired && (score > bestScore || (score === bestScore && txt.length < bestLen))) {
           bestScore = score;
           bestLen = txt.length;
           bestCard = el;
@@ -168,17 +193,32 @@ async function scrapeSingleTab(
 
       // Extract all valid product prices cleanly (skip unit prices, savings/off lines, delivery fees, cashback)
       const validPrices: number[] = [];
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        const nextLine = lines[i + 1] || "";
-        if (/delivery|shipping|free above|min order|cashback|\boff\b|^\s*save\b/i.test(line)) continue;
-        if (/^\s*off\b/i.test(nextLine)) continue;
-        // Strip unit price segments like "(₹45/100 g)" or "₹0.63 / 1 g"
-        const cleanedLine = line.replace(/\(?\s*₹\s*[\d,]+(?:\.\d+)?\s*\/\s*[^)\n]+/gi, "");
-        const matches = [...cleanedLine.matchAll(/₹\s*([\d,]+(?:\.\d{1,2})?)/g)];
-        for (const m of matches) {
-          const num = Math.round(parseFloat(m[1].replace(/,/g, "")));
-          if (num > 0 && num < 200000) validPrices.push(num);
+
+      // Prefer Amazon's explicit .a-price .a-offscreen elements when present
+      const amazonSellEl = bestCard.querySelector<HTMLElement>(".a-price:not([data-a-strike='true']) .a-offscreen");
+      const amazonMrpEl = bestCard.querySelector<HTMLElement>(".a-price[data-a-strike='true'] .a-offscreen");
+      if (amazonSellEl) {
+        const p = Math.round(parseFloat((amazonSellEl.innerText || amazonSellEl.textContent || "").replace(/[^0-9.]/g, "")));
+        if (p > 0 && p < 200000) validPrices.push(p);
+      }
+      if (amazonMrpEl) {
+        const m = Math.round(parseFloat((amazonMrpEl.innerText || amazonMrpEl.textContent || "").replace(/[^0-9.]/g, "")));
+        if (m > 0 && m < 200000) validPrices.push(m);
+      }
+
+      if (validPrices.length === 0) {
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          const nextLine = lines[i + 1] || "";
+          if (/delivery|shipping|free above|min order|cashback|\boff\b|^\s*save\b|per\s+(?:count|tab|unit|g|ml)/i.test(line)) continue;
+          if (/^\s*(?:off\b|\/|per\b)/i.test(nextLine)) continue;
+          // Strip unit price segments like "(₹45/100 g)" or "₹0.63 / 1 g"
+          const cleanedLine = line.replace(/\(?\s*₹\s*[\d,]+(?:\.\d+)?\s*\/\s*[^)\n]+/gi, "");
+          const matches = [...cleanedLine.matchAll(/₹\s*([\d,]+(?:\.\d{1,2})?)/g)];
+          for (const m of matches) {
+            const num = Math.round(parseFloat(m[1].replace(/,/g, "")));
+            if (num > 0 && num < 200000) validPrices.push(num);
+          }
         }
       }
 
@@ -186,8 +226,10 @@ async function scrapeSingleTab(
         return { status: "not_found" as const, reason: "No valid ₹ selling price found" };
       }
 
-      const sellingPrice = Math.min(...validPrices);
       const mrp = Math.max(...validPrices);
+      // Filter out unit-price / coupon artifacts (< 15% of MRP when MRP > 50)
+      const sanePrices = validPrices.filter((p) => mrp <= 50 || p >= mrp * 0.15);
+      const sellingPrice = sanePrices.length > 0 ? Math.min(...sanePrices) : mrp;
 
       // Pick first descriptive line as title
       const titleLine =

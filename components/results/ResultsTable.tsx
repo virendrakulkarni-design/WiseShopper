@@ -433,7 +433,7 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
                 </div>
               </td>
 
-              {r.inStock ? (
+              {r.inStock || r.priceVerified ? (
                 <>
                   {/* Product Form */}
                   <td>
@@ -679,6 +679,11 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
 
                   {/* Add to Cart Selection */}
                   <td>
+                    {!r.inStock && (
+                      <div style={{ fontSize: 10, color: "#f87171", fontWeight: 700, marginBottom: 4 }}>
+                        Out of Stock
+                      </div>
+                    )}
                     <input
                       type="checkbox"
                       checked={!!cartSelections[`${r.platform.id}-${currentItem.id}`]}

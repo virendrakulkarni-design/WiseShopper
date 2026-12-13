@@ -174,7 +174,7 @@ async function scrapeSingleTab(
           return re.test(txt);
         }).length;
         const score = tokens.length > 0 ? hits / tokens.length : 0;
-        const minRequired = Math.max(1, Math.ceil(tokens.length * 0.5));
+        const minRequired = Math.max(1, Math.ceil(tokens.length * 0.7));
         const hasCoreToken = tokens
           .slice(0, 2)
           .some((t) => new RegExp(`\\b${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(txt));
@@ -265,7 +265,10 @@ async function scrapeSingleTab(
         /(\d+%\s*off|save\s*₹|deal|bogo|buy \d|combo|super saver|bank offer)/i.test(l)
       );
 
-      const outOfStock = /out of stock|currently unavailable|sold out|notify me/i.test(cardText);
+      const hasAddButton = /\b(?:add to cart|add|buy now)\b/i.test(cardText);
+      const outOfStock =
+        !hasAddButton &&
+        /\b(?:out of stock|currently unavailable|sold out|notify me)\b/i.test(cardText);
 
       const imgEl = bestCard.querySelector<HTMLImageElement>("img");
       const rawImg = imgEl?.currentSrc || imgEl?.src || imgEl?.getAttribute("data-src") || "";

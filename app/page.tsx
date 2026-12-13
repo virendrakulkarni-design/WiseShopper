@@ -746,7 +746,7 @@ export default function WiseShopper() {
                 style={{ padding: "8px 14px", fontSize: 13 }}
               >
                 {isLiveScraping
-                  ? `⏳ Fetching Live Prices (${liveScrapeProgress || "…"})`
+                  ? `⏳ Checking Stores (${liveScrapeProgress || "…"})`
                   : "⚡ Fetch Live Prices (Local PC)"}
               </button>
               <button className="btn-secondary" onClick={() => setView("home")}>

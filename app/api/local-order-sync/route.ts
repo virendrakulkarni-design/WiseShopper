@@ -140,11 +140,13 @@ export async function POST(req: NextRequest) {
             const rect = h.getBoundingClientRect();
             return h.offsetParent !== null && rect.width > 0 && rect.height > 0;
           });
+          const hasOrderText = /Order\s*ID:|Total\s*Price:|My\s*Orders|ORDER\s+PLACED/i.test(text);
           const isLoginPage =
-            url.includes("/ap/signin") ||
-            url.includes("/ap/mfa") ||
-            url.includes("/login") ||
-            hasLoginInput;
+            !hasOrderText &&
+            (url.includes("/ap/signin") ||
+              url.includes("/ap/mfa") ||
+              url.includes("/login") ||
+              hasLoginInput);
 
           if (isLoginPage) return { ready: false };
 
@@ -246,85 +248,87 @@ export async function POST(req: NextRequest) {
       }
 
       if (platform === "davaindia") {
-        const orderLinks = await page
+        // First try extracting from order cards' img[alt], or click into each order detail card
+        const cardCount = await page
           .evaluate(() => {
-            const links = Array.from(
-              document.querySelectorAll(
-                "a[href*='view-order'], .woocommerce-orders-table__cell-order-number a, .woocommerce-orders-table__cell-order-actions a"
-              )
-            )
-              .map((a) => (a as HTMLAnchorElement).href)
-              .filter((href) => href && href.includes("order"));
-            return Array.from(new Set(links)).slice(0, 20);
+            return Array.from(document.querySelectorAll("div, li")).filter((el) => {
+              const t = (el as HTMLElement).innerText || "";
+              return /Order\s*ID:\s*#?[A-Z0-9-]+/i.test(t) && /Total\s*Price:/i.test(t) && t.length < 400;
+            }).length;
           })
-          .catch(() => [] as string[]);
+          .catch(() => 0);
 
-        if (orderLinks.length > 0) {
-          const detailItems = await page
-            .evaluate(async (urls: string[]) => {
-              const extracted: Array<{
-                item: string;
-                price: number;
-                date: string;
-                orderId?: string;
-                specification?: string;
-              }> = [];
+        if (cardCount > 0) {
+          for (let ci = 0; ci < Math.min(cardCount, 10); ci++) {
+            const clicked = await page
+              .evaluate((idx: number) => {
+                const cards = Array.from(document.querySelectorAll("div, li")).filter((el) => {
+                  const t = (el as HTMLElement).innerText || "";
+                  return /Order\s*ID:\s*#?[A-Z0-9-]+/i.test(t) && /Total\s*Price:/i.test(t) && t.length < 400;
+                });
+                const target = cards[idx] as HTMLElement | undefined;
+                if (!target) return false;
+                target.click();
+                return true;
+              }, ci)
+              .catch(() => false);
 
-              for (const url of urls) {
-                try {
-                  const resp = await fetch(url, { credentials: "include" });
-                  if (!resp.ok) continue;
-                  const html = await resp.text();
-                  const doc = new DOMParser().parseFromString(html, "text/html");
+            if (!clicked) continue;
+            await page.waitForTimeout(1600);
 
-                  const orderId =
-                    doc.querySelector(".order-number")?.textContent?.replace(/[^0-9A-Za-z-]/g, "").trim() ||
-                    url.match(/view-order\/(\d+)/)?.[1];
-                  const date =
-                    doc.querySelector(".order-date, time")?.textContent?.trim() || "";
+            const detailData = await page
+              .evaluate(() => {
+                const body = document.body?.innerText || "";
+                const oid = body.match(/Order\s*ID[:\s#]*([A-Z0-9-]{6,})/i)?.[1];
+                const date = body.match(/(\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4})/i)?.[1] || "";
+                const items: Array<{ item: string; price: number; date: string; orderId?: string; specification: string }> = [];
 
-                  const rows = Array.from(
-                    doc.querySelectorAll(
-                      ".woocommerce-table--order-details tbody tr, .order_item"
-                    )
-                  );
-                  for (const row of rows) {
-                    const nameEl = row.querySelector(
-                      ".woocommerce-table__product-name a, .product-name a, .woocommerce-table__product-name, .product-name"
-                    );
-                    let name = (nameEl?.textContent || "").replace(/\s+/g, " ").trim();
-                    name = name.replace(/\s*×\s*\d+\s*$/, "").trim();
-                    if (!name || name.length < 3) continue;
-
-                    const totalText =
-                      row.querySelector(".woocommerce-table__product-total, .product-total")
-                        ?.textContent || "";
-                    const priceMatch = totalText.match(/([\d,]+(?:\.\d{1,2})?)/);
-                    const price = priceMatch
-                      ? Math.round(parseFloat(priceMatch[1].replace(/,/g, "")))
-                      : 0;
-
-                    extracted.push({
-                      item: name,
-                      price,
-                      date,
-                      orderId,
-                      specification: "DavaIndia Order",
-                    });
-                  }
-                } catch {
-                  // Ignore single order fetch failure
+                const imgs = Array.from(document.querySelectorAll("img[alt]"));
+                for (const img of imgs) {
+                  const alt = (img.getAttribute("alt") || "").trim();
+                  if (alt.length < 4 || /^(logo|icon|avatar|dava|banner|chat|close|arrow)/i.test(alt)) continue;
+                  const parentEl = img.closest("div, li, tr") as HTMLElement | null;
+                  const parentTxt = (parentEl?.parentElement?.innerText || parentEl?.innerText || "");
+                  const pMatch = parentTxt.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
+                  const price = pMatch ? Math.round(parseFloat(pMatch[1].replace(/,/g, ""))) : 0;
+                  items.push({ item: alt, price, date, orderId: oid, specification: "DavaIndia Order" });
                 }
-              }
-              return extracted;
-            }, orderLinks)
-            .catch(() => []);
 
-          for (const r of detailItems) {
-            const key = `${r.orderId || r.date}::${r.item.toLowerCase()}`;
-            if (!globalSeen.has(key)) {
-              globalSeen.add(key);
-              allStructured.push(r);
+                if (items.length === 0) {
+                  const lines = body.split(/\n/).map((l) => l.trim()).filter(Boolean);
+                  for (let i = 0; i < lines.length; i++) {
+                    const l = lines[i];
+                    if (/^(Order|Total|Track|My |Dava|Hello|Patients|Refer|Consult|Need|Hey there|₹|Rs\.?)/i.test(l)) continue;
+                    if (l.length >= 5 && l.length <= 140 && /[a-zA-Z]{3,}/.test(l)) {
+                      const next = lines.slice(i + 1, i + 4).join(" ");
+                      const pm = next.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
+                      if (pm) {
+                        items.push({
+                          item: l,
+                          price: Math.round(parseFloat(pm[1].replace(/,/g, ""))),
+                          date,
+                          orderId: oid,
+                          specification: "DavaIndia Order",
+                        });
+                      }
+                    }
+                  }
+                }
+                return items;
+              })
+              .catch(() => []);
+
+            for (const d of detailData) {
+              const key = `${d.orderId || d.date}::${d.item.toLowerCase()}`;
+              if (!globalSeen.has(key)) {
+                globalSeen.add(key);
+                allStructured.push(d);
+              }
+            }
+
+            if (page.url().includes("/orders/")) {
+              await page.goBack({ waitUntil: "domcontentloaded" }).catch(() => {});
+              await page.waitForTimeout(1200);
             }
           }
         }

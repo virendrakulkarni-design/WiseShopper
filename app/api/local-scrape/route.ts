@@ -17,6 +17,7 @@ export interface ScrapedPlatformResult {
   status: "ok" | "blocked" | "not_found" | "error";
   price?: number;
   mrp?: number;
+  deliveryFee?: number;
   title?: string;
   imageUrl?: string;
   offerText?: string;
@@ -234,14 +235,30 @@ async function scrapeSingleTab(
       const sanePrices = validPrices.filter((p) => mrp <= 50 || p >= mrp * 0.15);
       const sellingPrice = sanePrices.length > 0 ? Math.min(...sanePrices) : mrp;
 
-      // Pick first descriptive line as title
+      // Pick first descriptive line as title (prefer full h2 on Amazon)
+      const h2Title = bestCard.querySelector<HTMLElement>("h2")?.innerText?.replace(/\s+/g, " ").trim();
       const titleLine =
+        (h2Title && h2Title.length >= 6 ? h2Title : null) ||
         lines.find(
           (l) =>
             l.length >= 6 &&
-            !/^₹|^add$|^buy|^save|\d+%\s*off|^m\.?r\.?p/i.test(l) &&
+            !/^₹|^add$|^buy|^save|\d+%\s*off|^m\.?r\.?p|^sponsored$/i.test(l) &&
             tokens.some((t) => l.toLowerCase().includes(t))
-        ) || lines[0];
+        ) ||
+        lines[0];
+
+      // Extract live delivery fee if shown on the card (e.g. "₹60 delivery", "FREE delivery")
+      let deliveryFee: number | undefined;
+      if (/\bfree\s+delivery\b/i.test(cardText)) {
+        deliveryFee = 0;
+      } else {
+        const delMatch =
+          cardText.match(/(?:₹|Rs\.?)\s*(\d+)\s*(?:delivery|shipping)/i) ||
+          cardText.match(/(?:delivery|shipping)[^₹\n]{0,20}(?:₹|Rs\.?)\s*(\d+)/i);
+        if (delMatch) {
+          deliveryFee = Math.round(parseFloat(delMatch[1]));
+        }
+      }
 
       // Pick offer/scheme line if present
       const offerLine = lines.find((l) =>
@@ -261,6 +278,7 @@ async function scrapeSingleTab(
         status: "ok" as const,
         price: sellingPrice,
         mrp,
+        deliveryFee,
         title: titleLine?.slice(0, 90),
         imageUrl,
         offerText: offerLine?.slice(0, 70),

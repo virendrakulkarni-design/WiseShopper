@@ -414,6 +414,7 @@ export default function WiseShopper() {
       status: string;
       price?: number;
       mrp?: number;
+      deliveryFee?: number;
       title?: string;
       imageUrl?: string;
       offerText?: string;
@@ -430,8 +431,10 @@ export default function WiseShopper() {
               const mrp = s.mrp && s.mrp > price ? s.mrp : price;
               const discount = mrp > price ? Math.round(((mrp - price) / mrp) * 100) : 0;
               const deliveryCharge =
-                (r.platform.deliveryThreshold > 0 && price >= r.platform.deliveryThreshold) ||
-                r.platform.deliveryThreshold === 0
+                typeof s.deliveryFee === "number"
+                  ? s.deliveryFee
+                  : (r.platform.deliveryThreshold > 0 && price >= r.platform.deliveryThreshold) ||
+                    r.platform.deliveryThreshold === 0
                   ? 0
                   : r.platform.avgDelivery;
               return {

@@ -155,17 +155,18 @@ export const SearchSection: React.FC<SearchSectionProps> = ({
     const q = inputText.trim();
     if (!q) return [];
     const seen = new Set<string>();
-    const candidates: Array<{ name: string; icon: string; badge?: string; score: number }> = [];
+    const candidates: Array<{ name: string; icon: string; badge?: string; price?: number; score: number }> = [];
 
-    for (const { record } of recommendedOrders) {
+    for (const { record, orderCount } of recommendedOrders) {
       const score = fuzzyMatchScore(q, record.item);
       if (score > 0 && !seen.has(record.item.toLowerCase())) {
         seen.add(record.item.toLowerCase());
         candidates.push({
           name: record.item,
           icon: "🕒",
-          badge: record.platform,
-          score: score + 15,
+          badge: `${record.platform}${orderCount > 1 ? ` • ${orderCount}×` : ""}`,
+          price: Math.round(record.total || record.price),
+          score: score + 25,
         });
       }
     }
@@ -178,7 +179,7 @@ export const SearchSection: React.FC<SearchSectionProps> = ({
       }
     }
 
-    return candidates.sort((a, b) => b.score - a.score).slice(0, 7);
+    return candidates.sort((a, b) => b.score - a.score).slice(0, 8);
   }, [inputText, recommendedOrders]);
 
   const handleInputChange = (val: string) => {
@@ -370,6 +371,26 @@ export const SearchSection: React.FC<SearchSectionProps> = ({
               <div className="search-dropdown-overlay">
                 {!inputText.trim() ? (
                   <>
+                    {recommendedOrders.length > 0 && (
+                      <>
+                        <div className="dropdown-section-title">🕒 From Your Order History</div>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+                          {recommendedOrders.slice(0, 8).map(({ record }) => (
+                            <span
+                              key={record.id}
+                              className="quick-chip"
+                              style={{ borderColor: "rgba(59,130,246,0.35)" }}
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                handleTriggerSearch(record.item);
+                              }}
+                            >
+                              🕒 {record.item}
+                            </span>
+                          ))}
+                        </div>
+                      </>
+                    )}
                     <div className="dropdown-section-title">Popular Categories</div>
                     <div className="popular-categories">
                       {POPULAR_CATEGORIES.map((cat) => (
@@ -423,8 +444,8 @@ export const SearchSection: React.FC<SearchSectionProps> = ({
                                 {match.name}
                               </span>
                               {match.badge && (
-                                <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 8, background: "rgba(59,130,246,0.15)", color: "#60a5fa", fontWeight: 600 }}>
-                                  {match.badge}
+                                <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 8, background: "rgba(59,130,246,0.15)", color: "#60a5fa", fontWeight: 600, flexShrink: 0 }}>
+                                  {match.badge}{match.price && match.price > 0 ? ` • ₹${match.price}` : ""}
                                 </span>
                               )}
                             </div>

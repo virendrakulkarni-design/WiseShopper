@@ -58,6 +58,7 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
   const [filterPriceMin, setFilterPriceMin] = useState<string>("");
   const [filterPriceMax, setFilterPriceMax] = useState<string>("");
   const [filterRatingMin, setFilterRatingMin] = useState<string>("");
+  const [showFiltersPane, setShowFiltersPane] = useState<boolean>(false);
   const [filterDiscountMin, setFilterDiscountMin] = useState<string>("");
   const [selectedSubstitute, setSelectedSubstitute] = useState<GenericSubstitute | null>(null);
   const [hoveredCard, setHoveredCard] = useState<{ result: SearchResult; x: number; y: number } | null>(null);
@@ -294,84 +295,135 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
         </div>
       )}
 
-      {/* Multi-Sort & Filter Bar */}
-      <div className="sort-bar">
-        <span className="sort-label">Sort:</span>
-        {SORT_FIELDS.map(({ field, label, icon, defaultDir }) => {
-          const idx = sortCriteria.findIndex((c) => c.field === field);
-          const isActive = idx !== -1;
-          const criteria = isActive ? sortCriteria[idx] : null;
-          return (
-            <button
-              key={field}
-              className={`sort-chip ${isActive ? "active" : ""}`}
-              onClick={() => {
-                setSortCriteria((prev) => {
-                  const existing = prev.findIndex((c) => c.field === field);
-                  if (existing === -1) {
-                    return [...prev, { field, dir: defaultDir }];
-                  } else {
-                    const currentDir = prev[existing].dir;
-                    if (currentDir === "asc") {
-                      const updated = [...prev];
-                      updated[existing] = { field, dir: "desc" };
-                      return updated;
-                    } else {
-                      return prev.filter((c) => c.field !== field);
-                    }
-                  }
-                });
-              }}
-            >
-              {isActive && <span className="sort-priority">{idx + 1}</span>}
-              <span>{icon} {label}</span>
-              {isActive && criteria && (
-                <span className="sort-dir-arrow">{criteria.dir === "asc" ? "↑" : "↓"}</span>
-              )}
-            </button>
-          );
-        })}
-        {sortCriteria.length > 0 && (
-          <button className="sort-clear-btn" onClick={() => setSortCriteria([])}>
-            ✕ Clear
+      {/* Collapsible Left Sort/Filter Pane + Compact Results Table */}
+      <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
+        {!showFiltersPane ? (
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => setShowFiltersPane(true)}
+            title="Expand Sort & Filter sidebar"
+            style={{
+              padding: "8px 10px",
+              fontSize: 12,
+              whiteSpace: "nowrap",
+              flexShrink: 0,
+              marginTop: 2,
+            }}
+          >
+            🎛️ Sort &amp; Filters ▸
           </button>
+        ) : (
+          <aside
+            style={{
+              width: 215,
+              flexShrink: 0,
+              padding: "12px",
+              borderRadius: 12,
+              background: "var(--bg-card)",
+              border: "1px solid var(--border-color)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontSize: 12, fontWeight: 700 }}>🎛️ Sort &amp; Filters</span>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ fontSize: 11, padding: "2px 7px" }}
+                onClick={() => setShowFiltersPane(false)}
+              >
+                ◂ Hide
+              </button>
+            </div>
+
+            <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase" }}>
+              Sort By
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+              {SORT_FIELDS.map(({ field, label, icon, defaultDir }) => {
+                const idx = sortCriteria.findIndex((c) => c.field === field);
+                const isActive = idx !== -1;
+                const criteria = isActive ? sortCriteria[idx] : null;
+                return (
+                  <button
+                    key={field}
+                    className={`sort-chip ${isActive ? "active" : ""}`}
+                    style={{ justifyContent: "space-between", width: "100%" }}
+                    onClick={() => {
+                      setSortCriteria((prev) => {
+                        const existing = prev.findIndex((c) => c.field === field);
+                        if (existing === -1) {
+                          return [...prev, { field, dir: defaultDir }];
+                        } else {
+                          const currentDir = prev[existing].dir;
+                          if (currentDir === "asc") {
+                            const updated = [...prev];
+                            updated[existing] = { field, dir: "desc" };
+                            return updated;
+                          } else {
+                            return prev.filter((c) => c.field !== field);
+                          }
+                        }
+                      });
+                    }}
+                  >
+                    <span>
+                      {isActive && <span className="sort-priority" style={{ marginRight: 5 }}>{idx + 1}</span>}
+                      {icon} {label}
+                    </span>
+                    {isActive && criteria && (
+                      <span className="sort-dir-arrow">{criteria.dir === "asc" ? "↑" : "↓"}</span>
+                    )}
+                  </button>
+                );
+              })}
+              {sortCriteria.length > 0 && (
+                <button className="sort-clear-btn" onClick={() => setSortCriteria([])}>
+                  ✕ Clear Sort
+                </button>
+              )}
+            </div>
+
+            <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase", marginTop: 4 }}>
+              Filters
+            </div>
+            <label className="filter-chip" style={{ width: "100%", justifyContent: "flex-start" }}>
+              <input
+                type="checkbox"
+                checked={filterFreeOnly}
+                onChange={() => setFilterFreeOnly(!filterFreeOnly)}
+              />
+              <span>Free Delivery</span>
+            </label>
+            <label className="filter-chip" style={{ width: "100%", justifyContent: "flex-start" }}>
+              <input
+                type="checkbox"
+                checked={filterInStockOnly}
+                onChange={() => setFilterInStockOnly(!filterInStockOnly)}
+              />
+              <span>In Stock</span>
+            </label>
+            <label className="filter-chip" style={{ width: "100%", justifyContent: "space-between" }}>
+              <span>Min Rating:</span>
+              <input
+                type="number"
+                min="0"
+                max="5"
+                step="0.1"
+                value={filterRatingMin}
+                onChange={(e) => setFilterRatingMin(e.target.value)}
+                style={{ width: 46 }}
+              />
+            </label>
+          </aside>
         )}
 
-        {/* Intelligent Filters */}
-        <div className="filter-group">
-          <label className="filter-chip">
-            <input
-              type="checkbox"
-              checked={filterFreeOnly}
-              onChange={() => setFilterFreeOnly(!filterFreeOnly)}
-            />
-            <span>Free Delivery</span>
-          </label>
-          <label className="filter-chip">
-            <input
-              type="checkbox"
-              checked={filterInStockOnly}
-              onChange={() => setFilterInStockOnly(!filterInStockOnly)}
-            />
-            <span>In Stock</span>
-          </label>
-          <label className="filter-chip">
-            <span>Min Rating:</span>
-            <input
-              type="number"
-              min="0"
-              max="5"
-              step="0.1"
-              value={filterRatingMin}
-              onChange={(e) => setFilterRatingMin(e.target.value)}
-              style={{ width: 40 }}
-            />
-          </label>
-        </div>
-      </div>
-
-      {/* Results Table */}
-      <table className="results-table">
+        <div style={{ flex: 1, minWidth: 0, overflowX: "auto" }}>
+          {/* Results Table */}
+          <table className="results-table" style={{ fontSize: 12.5 }}>
         <thead>
           <tr>
             <th>Store / Platform</th>
@@ -462,11 +514,6 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
                         {r.liveTitle && (
                           <div style={{ fontSize: 10.5, color: "var(--text-muted)", marginTop: 2, maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.liveTitle}>
                             {r.liveTitle}
-                          </div>
-                        )}
-                        {r.specMismatch && (
-                          <div style={{ fontSize: 10.5, color: "#fbbf24", fontWeight: 700, marginTop: 2 }}>
-                            ⚠️ Pack/Spec differs ({r.specNote})
                           </div>
                         )}
                         {r.liveOffer && (
@@ -726,6 +773,8 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
           ))}
         </tbody>
       </table>
+        </div>
+      </div>
 
       {/* Floating Selection Bar */}
       {selectedCount > 0 && (

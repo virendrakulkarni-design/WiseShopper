@@ -301,7 +301,7 @@ async function scrapeSingleTab(
         return (
           src &&
           /^https?:\/\//i.test(src) &&
-          !/placeholder|spinner|loading|1x1|pixel|logo|icon|favicon|sprite|badge|avatar|banner/i.test(src) &&
+          !/placeholder|spinner|loading|1x1|pixel|logo|icon|favicon|sprite|badge|avatar|banner|default[-_]?img|no[-_]?image|apollo247.*svg/i.test(src) &&
           (w === 0 || (w >= 40 && h >= 40))
         );
       });
@@ -319,18 +319,17 @@ async function scrapeSingleTab(
         const headingSpecs = [...headingText.matchAll(specRe)].map((m) => `${m[1]} ${m[2]}`);
         const cardSpecs = [...fullTextLower.matchAll(specRe)].map((m) => `${m[1]} ${m[2]}`);
         const specsToCheck = headingSpecs.length > 0 ? headingSpecs : cardSpecs;
+        const textToVerify = headingSpecs.length > 0 ? headingText : fullTextLower;
 
         for (const exp of expectedSpecs) {
-          const hasExactInHeading =
-            headingSpecs.length > 0 &&
-            headingSpecs.some((hs) => new RegExp(`^${exp.num}\\s*(?:${exp.unit}s?|tab|cap)?$`, "i").test(hs));
-          const hasExactAnywhere = new RegExp(`\\b${exp.num}\\s*(?:${exp.unit}s?|tab|cap)?\\b`, "i").test(
-            headingText || fullTextLower
-          );
-          if (!(headingSpecs.length > 0 ? hasExactInHeading : hasExactAnywhere) && specsToCheck.length > 0) {
-            specMismatch = true;
-            specNote = `${specsToCheck[0]} vs ${exp.raw}`;
-            break;
+          const hasExact = new RegExp(`\\b${exp.num}\\s*(?:${exp.unit}s?|tab|cap)?\\b`, "i").test(textToVerify);
+          if (!hasExact && specsToCheck.length > 0) {
+            const foundSpec = specsToCheck[0];
+            if (foundSpec.toLowerCase() !== exp.raw.toLowerCase()) {
+              specMismatch = true;
+              specNote = `${foundSpec} vs ${exp.raw}`;
+              break;
+            }
           }
         }
       }

@@ -78,6 +78,7 @@ export default function WiseShopper() {
   const [clarification, setClarification] = useState<ClarificationData | null>(null);
   const [isSearchingAll, setIsSearchingAll] = useState(false);
   const [isLiveScraping, setIsLiveScraping] = useState(false);
+  const [liveScrapeProgress, setLiveScrapeProgress] = useState<string>("");
   const [cartPlans, setCartPlans] = useState<BundlePlan[]>([]);
   const [splitPlan, setSplitPlan] = useState<BundlePlan[]>([]);
   const [splitSavings, setSplitSavings] = useState(0);
@@ -406,73 +407,53 @@ export default function WiseShopper() {
 
     autoScrapedIdsRef.current.add(targetItem.id);
     setIsLiveScraping(true);
-    try {
-      const res = await fetch("/api/local-scrape", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: targetItem.normalized,
-          pincode: location.pincode,
-          platforms: targetItem.results.map((r) => ({
-            id: r.platform.id,
-            name: r.platform.name,
-            searchUrl: r.searchUrl,
-          })),
-        }),
-      });
-      const data = await res.json();
-      if (!data.supported) {
-        showToast(`ℹ️ ${data.reason || "Local browser scraping requires running on your PC (npm run dev)."}`);
-        return;
-      }
+    setLiveScrapeProgress(`0/${targetItem.results.length}`);
 
-      const scrapedList: Array<{
-        platformId: string;
-        status: string;
-        price?: number;
-        mrp?: number;
-        title?: string;
-        offerText?: string;
-        inStock?: boolean;
-      }> = data.results || [];
-
-      const byPlatform = new Map(scrapedList.map((s) => [s.platformId, s]));
-      let successCount = 0;
-
-      const updatedResults = rankResults(
-        targetItem.results.map((r) => {
-          const s = byPlatform.get(r.platform.id);
-          if (!s || s.status !== "ok" || !s.price || s.price <= 0) return r;
-          successCount++;
-          const price = s.price;
-          const mrp = s.mrp && s.mrp > price ? s.mrp : price;
-          const discount = mrp > price ? Math.round(((mrp - price) / mrp) * 100) : 0;
-          const deliveryCharge =
-            (r.platform.deliveryThreshold > 0 && price >= r.platform.deliveryThreshold) ||
-            r.platform.deliveryThreshold === 0
-              ? 0
-              : r.platform.avgDelivery;
-          return {
-            ...r,
-            estimatedPrice: price,
-            estimatedMrp: mrp,
-            discount,
-            deliveryCharge,
-            totalCost: price + deliveryCharge,
-            inStock: s.inStock ?? true,
-            priceVerified: true,
-            priceSource: "live_scraped" as const,
-            liveOffer: s.offerText,
-            liveTitle: s.title,
-            badge: s.offerText ? `⚡ ${s.offerText.slice(0, 26)}` : "⚡ Live Verified",
-          };
-        })
-      );
-
+    const applyScrapedResult = (s: {
+      platformId: string;
+      status: string;
+      price?: number;
+      mrp?: number;
+      title?: string;
+      imageUrl?: string;
+      offerText?: string;
+      inStock?: boolean;
+    }) => {
+      if (!s || s.status !== "ok" || !s.price || s.price <= 0) return false;
       setItems((prev) => {
-        const updatedItems = prev.map((i) =>
-          i.id === targetItem.id ? { ...i, results: updatedResults } : i
-        );
+        const updatedItems = prev.map((it) => {
+          if (it.id !== targetItem.id || !it.results) return it;
+          const updatedResults = rankResults(
+            it.results.map((r) => {
+              if (r.platform.id !== s.platformId) return r;
+              const price = s.price!;
+              const mrp = s.mrp && s.mrp > price ? s.mrp : price;
+              const discount = mrp > price ? Math.round(((mrp - price) / mrp) * 100) : 0;
+              const deliveryCharge =
+                (r.platform.deliveryThreshold > 0 && price >= r.platform.deliveryThreshold) ||
+                r.platform.deliveryThreshold === 0
+                  ? 0
+                  : r.platform.avgDelivery;
+              return {
+                ...r,
+                estimatedPrice: price,
+                estimatedMrp: mrp,
+                discount,
+                deliveryCharge,
+                totalCost: price + deliveryCharge,
+                inStock: s.inStock ?? true,
+                priceVerified: true,
+                priceSource: "live_scraped" as const,
+                imageUrl: s.imageUrl || r.imageUrl,
+                liveOffer: s.offerText,
+                liveTitle: s.title,
+                badge: s.offerText ? `⚡ ${s.offerText.slice(0, 26)}` : "⚡ Live Verified",
+              };
+            })
+          );
+          return { ...it, results: updatedResults };
+        });
+
         const completed = updatedItems
           .filter((i) => i.status === "done" && i.results && i.results.length > 0)
           .map((i) => ({ itemName: i.normalized, results: i.results! }));
@@ -484,9 +465,73 @@ export default function WiseShopper() {
         }
         return updatedItems;
       });
+      return true;
+    };
+
+    try {
+      const res = await fetch("/api/local-scrape", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: targetItem.normalized,
+          pincode: location.pincode,
+          stream: true,
+          platforms: targetItem.results.map((r) => ({
+            id: r.platform.id,
+            name: r.platform.name,
+            searchUrl: r.searchUrl,
+          })),
+        }),
+      });
+
+      const contentType = res.headers.get("content-type") || "";
+      let checkedCount = 0;
+      let successCount = 0;
+
+      if (contentType.includes("ndjson") && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            try {
+              const s = JSON.parse(line);
+              checkedCount++;
+              setLiveScrapeProgress(`${checkedCount}/${targetItem.results.length}`);
+              if (applyScrapedResult(s)) successCount++;
+            } catch {
+              // ignore malformed stream line
+            }
+          }
+        }
+        if (buffer.trim()) {
+          try {
+            const s = JSON.parse(buffer.trim());
+            checkedCount++;
+            if (applyScrapedResult(s)) successCount++;
+          } catch {}
+        }
+      } else {
+        const data = await res.json();
+        if (!data.supported) {
+          showToast(`ℹ️ ${data.reason || "Local browser scraping requires running on your PC (npm run dev)."}`);
+          return;
+        }
+        for (const s of data.results || []) {
+          if (applyScrapedResult(s)) successCount++;
+        }
+      }
 
       if (successCount > 0) {
-        showToast(`⚡ Scraped live prices from ${successCount}/${targetItem.results.length} stores (tabs closed)`);
+        showToast(`⚡ Scraped live prices from ${successCount}/${targetItem.results.length} stores`);
       } else {
         showToast("⚠️ Stores blocked headless fetch or showed no matching card — try Check Live Price ↗");
       }
@@ -494,6 +539,7 @@ export default function WiseShopper() {
       showToast("❌ Local live scrape failed — check console or pin price manually.");
     } finally {
       setIsLiveScraping(false);
+      setLiveScrapeProgress("");
     }
   }, [items, activeItemId, location.pincode]);
 
@@ -696,7 +742,9 @@ export default function WiseShopper() {
                 title="Opens background Chrome/Edge tabs on your PC, scrapes live prices & offers, and closes tabs automatically"
                 style={{ padding: "8px 14px", fontSize: 13 }}
               >
-                {isLiveScraping ? "⏳ Scraping Live Tabs…" : "⚡ Fetch Live Prices (Local PC)"}
+                {isLiveScraping
+                  ? `⏳ Fetching Live Prices (${liveScrapeProgress || "…"})`
+                  : "⚡ Fetch Live Prices (Local PC)"}
               </button>
               <button className="btn-secondary" onClick={() => setView("home")}>
                 ← Back to Search

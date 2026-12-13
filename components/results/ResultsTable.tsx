@@ -171,11 +171,37 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
         }}
       >
         <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
-          <img
-            src={sorted[0]?.imageUrl}
-            alt={currentItem.normalized}
-            style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 8, background: "white" }}
-          />
+          {(() => {
+            const realImageUrl = sorted.find(
+              (r) => r.imageUrl && /^https?:\/\//i.test(r.imageUrl) && !/picsum\.photos/i.test(r.imageUrl)
+            )?.imageUrl;
+            if (realImageUrl) {
+              return (
+                <img
+                  src={realImageUrl}
+                  alt={currentItem.normalized}
+                  style={{ width: 64, height: 64, objectFit: "contain", borderRadius: 8, background: "white", padding: 4 }}
+                />
+              );
+            }
+            return (
+              <div
+                style={{
+                  width: 64,
+                  height: 64,
+                  borderRadius: 10,
+                  background: "var(--bg-secondary)",
+                  border: "1px solid var(--border-color)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontSize: 28,
+                }}
+              >
+                {currentItem.category === "medicines" ? "💊" : currentItem.category === "grocery" ? "🛒" : "📦"}
+              </div>
+            );
+          })()}
           <div>
             <h3 style={{ margin: "0 0 4px 0", fontSize: "1.15rem", fontWeight: 700, color: "var(--text-primary)" }}>
               {currentItem.normalized}

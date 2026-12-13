@@ -146,11 +146,9 @@ export function detectProductForm(query: string): { form: string; warning?: stri
   return { form: "Item" };
 }
 
-// ── Build demo image URL using Picsum (consistent per item+platform) ─────────
-function buildImageUrl(query: string, platformId: string): string {
-  // Use Picsum to generate a consistent placeholder image that actually loads
-  const seed = encodeURIComponent(`${query}-${platformId}`);
-  return `https://picsum.photos/seed/${seed}/120/120`;
+// ── Never use random placeholder images; real product images are populated from live scrape ──
+function buildImageUrl(_query: string, _platformId: string): string {
+  return "";
 }
 
 

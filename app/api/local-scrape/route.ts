@@ -18,6 +18,7 @@ export interface ScrapedPlatformResult {
   price?: number;
   mrp?: number;
   title?: string;
+  imageUrl?: string;
   offerText?: string;
   inStock?: boolean;
   reason?: string;
@@ -249,11 +250,19 @@ async function scrapeSingleTab(
 
       const outOfStock = /out of stock|currently unavailable|sold out|notify me/i.test(cardText);
 
+      const imgEl = bestCard.querySelector<HTMLImageElement>("img");
+      const rawImg = imgEl?.currentSrc || imgEl?.src || imgEl?.getAttribute("data-src") || "";
+      const imageUrl =
+        rawImg && /^https?:\/\//i.test(rawImg) && !/placeholder|spinner|loading|1x1|pixel/i.test(rawImg)
+          ? rawImg
+          : undefined;
+
       return {
         status: "ok" as const,
         price: sellingPrice,
         mrp,
         title: titleLine?.slice(0, 90),
+        imageUrl,
         offerText: offerLine?.slice(0, 70),
         inStock: !outOfStock,
       };
@@ -292,7 +301,7 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  let body: { query?: string; pincode?: string; platforms?: ScrapeTarget[] };
+  let body: { query?: string; pincode?: string; platforms?: ScrapeTarget[]; stream?: boolean };
   try {
     body = await req.json();
   } catch {
@@ -330,30 +339,61 @@ export async function POST(req: NextRequest) {
     const encodedRaw = encodeURIComponent(query);
     const encodedShort = encodeURIComponent(shortQuery);
 
+    const scrapeWithFallback = async (target: ScrapeTarget): Promise<ScrapedPlatformResult> => {
+      const first = await scrapeSingleTab(context, target, query);
+      if (first.status === "not_found" && shortQuery && shortQuery.toLowerCase() !== query.toLowerCase()) {
+        const fallbackUrl = target.searchUrl.includes(encodedRaw)
+          ? target.searchUrl.replace(encodedRaw, encodedShort)
+          : target.searchUrl;
+        if (fallbackUrl !== target.searchUrl) {
+          return scrapeSingleTab(context, { ...target, searchUrl: fallbackUrl }, shortQuery);
+        }
+      }
+      return first;
+    };
+
+    if (body.stream) {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream({
+        async start(controller) {
+          try {
+            for (let i = 0; i < platforms.length; i += 4) {
+              const batch = platforms.slice(i, i + 4);
+              await Promise.all(
+                batch.map(async (target) => {
+                  const res = await scrapeWithFallback(target);
+                  controller.enqueue(encoder.encode(JSON.stringify(res) + "\n"));
+                })
+              );
+            }
+          } finally {
+            await context.close().catch(() => {});
+            await browser.close().catch(() => {});
+            controller.close();
+          }
+        },
+      });
+      return new Response(stream, {
+        headers: {
+          "Content-Type": "application/x-ndjson; charset=utf-8",
+          "Cache-Control": "no-cache",
+        },
+      });
+    }
+
     const results: ScrapedPlatformResult[] = [];
     // Run in batches of 3 tabs at a time and close each tab right after reading
     for (let i = 0; i < platforms.length; i += 3) {
       const batch = platforms.slice(i, i + 3);
-      const batchResults = await Promise.all(
-        batch.map(async (target) => {
-          const first = await scrapeSingleTab(context, target, query);
-          if (first.status === "not_found" && shortQuery && shortQuery.toLowerCase() !== query.toLowerCase()) {
-            const fallbackUrl = target.searchUrl.includes(encodedRaw)
-              ? target.searchUrl.replace(encodedRaw, encodedShort)
-              : target.searchUrl;
-            if (fallbackUrl !== target.searchUrl) {
-              return scrapeSingleTab(context, { ...target, searchUrl: fallbackUrl }, shortQuery);
-            }
-          }
-          return first;
-        })
-      );
+      const batchResults = await Promise.all(batch.map(scrapeWithFallback));
       results.push(...batchResults);
     }
 
     await context.close().catch(() => {});
-    return NextResponse.json({ supported: true, results });
-  } finally {
     await browser.close().catch(() => {});
+    return NextResponse.json({ supported: true, results });
+  } catch (err) {
+    await browser.close().catch(() => {});
+    throw err;
   }
 }

@@ -258,10 +258,10 @@ async function scrapeSingleTab(
       const sanePrices = validPrices.filter((p) => mrp <= 50 || p >= mrp * 0.15);
       const sellingPrice = sanePrices.length > 0 ? Math.min(...sanePrices) : mrp;
 
-      // Pick first descriptive line as title (prefer full h2 on Amazon)
-      const h2Title = bestCard.querySelector<HTMLElement>("h2")?.innerText?.replace(/\s+/g, " ").trim();
+      // Pick first descriptive line as title (prefer full h2 or main product anchor)
+      const h2Title = bestCard.querySelector<HTMLElement>("h2, h3, a[href]")?.innerText?.replace(/\s+/g, " ").trim();
       const titleLine =
-        (h2Title && h2Title.length >= 6 ? h2Title : null) ||
+        (h2Title && h2Title.length >= 6 && !/^₹|^\d+\s*%/.test(h2Title) ? h2Title : null) ||
         lines.find(
           (l) =>
             l.length >= 6 &&
@@ -304,16 +304,23 @@ async function scrapeSingleTab(
       let specMismatch = false;
       let specNote: string | undefined;
       if (expectedSpecs.length > 0) {
-        const titleLower = (titleLine || cardText).toLowerCase();
-        const cardSpecs = [
-          ...titleLower.matchAll(/\b(\d+(?:\.\d+)?)\s*(tablets?|tabs?|capsules?|caps?|strips?|pcs?|gm|g|kg|ml|l|ltr|mg|mcg|s)\b/gi),
-        ];
+        const headingText = (h2Title || titleLine || "").toLowerCase();
+        const fullTextLower = cardText.toLowerCase();
+        const specRe = /\b(\d+(?:\.\d+)?)\s*(tablets?|tabs?|capsules?|caps?|strips?|pcs?|gm|g|kg|ml|l|ltr|mg|mcg|s)\b/gi;
+        const headingSpecs = [...headingText.matchAll(specRe)].map((m) => `${m[1]} ${m[2]}`);
+        const cardSpecs = [...fullTextLower.matchAll(specRe)].map((m) => `${m[1]} ${m[2]}`);
+        const specsToCheck = headingSpecs.length > 0 ? headingSpecs : cardSpecs;
+
         for (const exp of expectedSpecs) {
-          const hasExact = new RegExp(`\\b${exp.num}\\s*(?:${exp.unit}s?|tab|cap)?\\b`, "i").test(titleLower);
-          if (!hasExact && cardSpecs.length > 0) {
-            const foundSpec = `${cardSpecs[0][1]} ${cardSpecs[0][2]}`;
+          const hasExactInHeading =
+            headingSpecs.length > 0 &&
+            headingSpecs.some((hs) => new RegExp(`^${exp.num}\\s*(?:${exp.unit}s?|tab|cap)?$`, "i").test(hs));
+          const hasExactAnywhere = new RegExp(`\\b${exp.num}\\s*(?:${exp.unit}s?|tab|cap)?\\b`, "i").test(
+            headingText || fullTextLower
+          );
+          if (!(headingSpecs.length > 0 ? hasExactInHeading : hasExactAnywhere) && specsToCheck.length > 0) {
             specMismatch = true;
-            specNote = `${foundSpec} vs ${exp.raw}`;
+            specNote = `${specsToCheck[0]} vs ${exp.raw}`;
             break;
           }
         }

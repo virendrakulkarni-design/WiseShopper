@@ -382,15 +382,21 @@ export async function POST(req: NextRequest) {
             const titleLinks = Array.from(
               card.querySelectorAll("a[href*='/dp/'], a[href*='/gp/product/'], .yohtmlc-product-title")
             );
+            const isMultiItem = titleLinks.length > 1;
             for (const link of titleLinks) {
               const title = (link.textContent || "").replace(/\s+/g, " ").trim();
               if (title.length < 4) continue;
+              const rowText = (link.closest(".a-fixed-left-grid, .a-row, li")?.textContent || "");
+              const itemPriceMatch = rowText.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
+              const itemPrice = itemPriceMatch
+                ? Math.round(parseFloat(itemPriceMatch[1].replace(/,/g, "")))
+                : cardPrice;
               results.push({
                 item: title,
-                price: cardPrice,
+                price: itemPrice,
                 date,
                 orderId,
-                specification: "Amazon Order",
+                specification: isMultiItem && !itemPriceMatch ? "Amazon Order (Multi-item order total)" : "Amazon Order",
               });
             }
           }

@@ -236,10 +236,12 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
         )}
       </div>
 
-      {/* Saved DMart / Historical Purchase Reference */}
+      {/* Saved Historical Purchase Reference */}
       {currentItem.prevPurchase && (() => {
         const prev = currentItem.prevPurchase;
-        const bestNow = sorted[0]?.totalCost ?? 0;
+        const bestExact = sorted.find((r) => r.priceVerified && !r.specMismatch) || sorted[0];
+        const bestNow = bestExact?.totalCost ?? 0;
+        const isMultiItemTotal = /multi-item/i.test(prev.specification || "");
         const diff = prev.total - bestNow;
         return (
           <div
@@ -258,17 +260,20 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
             }}
           >
             <div>
-              <strong>📌 Saved Reference ({prev.platform}):</strong> You paid{" "}
+              <strong>📌 Saved Reference ({prev.platform}):</strong>{" "}
+              {isMultiItemTotal ? "Order total was " : "You paid "}
               <strong>{formatINR(prev.total)}</strong> on {prev.date}
               {prev.orderId ? ` (Order #${prev.orderId})` : ""}.
             </div>
-            <div style={{ fontWeight: 700, color: diff >= 0 ? "#22c55e" : "#fbbf24" }}>
-              {diff > 0
-                ? `🎉 Today's best is ${formatINR(diff)} cheaper!`
-                : diff < 0
-                ? `⚠️ Today's best is ${formatINR(Math.abs(diff))} higher than your saved order`
-                : "✅ Same price as your saved order"}
-            </div>
+            {bestNow > 0 && !isMultiItemTotal && (
+              <div style={{ fontWeight: 700, color: diff >= 0 ? "#22c55e" : "#fbbf24" }}>
+                {diff > 0
+                  ? `🎉 Today's best is ${formatINR(diff)} cheaper!`
+                  : diff < 0
+                  ? `⚠️ Today's best is ${formatINR(Math.abs(diff))} higher than your saved order`
+                  : "✅ Same price as your saved order"}
+              </div>
+            )}
           </div>
         );
       })()}

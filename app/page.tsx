@@ -79,6 +79,7 @@ export default function WiseShopper() {
   const [isSearchingAll, setIsSearchingAll] = useState(false);
   const [isLiveScraping, setIsLiveScraping] = useState(false);
   const [liveScrapeProgress, setLiveScrapeProgress] = useState<string>("");
+  const [liveScrapeFound, setLiveScrapeFound] = useState<number>(0);
   const [cartPlans, setCartPlans] = useState<BundlePlan[]>([]);
   const [splitPlan, setSplitPlan] = useState<BundlePlan[]>([]);
   const [splitSavings, setSplitSavings] = useState(0);
@@ -408,6 +409,7 @@ export default function WiseShopper() {
     autoScrapedIdsRef.current.add(targetItem.id);
     setIsLiveScraping(true);
     setLiveScrapeProgress(`0/${targetItem.results.length}`);
+    setLiveScrapeFound(0);
 
     const applyScrapedResult = (s: {
       platformId: string;
@@ -516,8 +518,11 @@ export default function WiseShopper() {
             try {
               const s = JSON.parse(line);
               checkedCount++;
+              if (applyScrapedResult(s)) {
+                successCount++;
+                setLiveScrapeFound(successCount);
+              }
               setLiveScrapeProgress(`${checkedCount}/${targetItem.results.length}`);
-              if (applyScrapedResult(s)) successCount++;
             } catch {
               // ignore malformed stream line
             }
@@ -754,7 +759,7 @@ export default function WiseShopper() {
                 style={{ padding: "8px 14px", fontSize: 13 }}
               >
                 {isLiveScraping
-                  ? `⏳ Checking Stores (${liveScrapeProgress || "…"})`
+                  ? `⏳ Checking ${liveScrapeProgress || "…"} (${liveScrapeFound} found)`
                   : "⚡ Fetch Live Prices (Local PC)"}
               </button>
               <button className="btn-secondary" onClick={() => setView("home")}>

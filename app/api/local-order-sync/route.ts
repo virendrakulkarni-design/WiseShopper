@@ -165,6 +165,91 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      if (platform === "davaindia") {
+        const orderLinks = await page
+          .evaluate(() => {
+            const links = Array.from(
+              document.querySelectorAll(
+                "a[href*='view-order'], .woocommerce-orders-table__cell-order-number a, .woocommerce-orders-table__cell-order-actions a"
+              )
+            )
+              .map((a) => (a as HTMLAnchorElement).href)
+              .filter((href) => href && href.includes("order"));
+            return Array.from(new Set(links)).slice(0, 20);
+          })
+          .catch(() => [] as string[]);
+
+        if (orderLinks.length > 0) {
+          const detailItems = await page
+            .evaluate(async (urls: string[]) => {
+              const extracted: Array<{
+                item: string;
+                price: number;
+                date: string;
+                orderId?: string;
+                specification?: string;
+              }> = [];
+
+              for (const url of urls) {
+                try {
+                  const resp = await fetch(url, { credentials: "include" });
+                  if (!resp.ok) continue;
+                  const html = await resp.text();
+                  const doc = new DOMParser().parseFromString(html, "text/html");
+
+                  const orderId =
+                    doc.querySelector(".order-number")?.textContent?.replace(/[^0-9A-Za-z-]/g, "").trim() ||
+                    url.match(/view-order\/(\d+)/)?.[1];
+                  const date =
+                    doc.querySelector(".order-date, time")?.textContent?.trim() || "";
+
+                  const rows = Array.from(
+                    doc.querySelectorAll(
+                      ".woocommerce-table--order-details tbody tr, .order_item"
+                    )
+                  );
+                  for (const row of rows) {
+                    const nameEl = row.querySelector(
+                      ".woocommerce-table__product-name a, .product-name a, .woocommerce-table__product-name, .product-name"
+                    );
+                    let name = (nameEl?.textContent || "").replace(/\s+/g, " ").trim();
+                    name = name.replace(/\s*×\s*\d+\s*$/, "").trim();
+                    if (!name || name.length < 3) continue;
+
+                    const totalText =
+                      row.querySelector(".woocommerce-table__product-total, .product-total")
+                        ?.textContent || "";
+                    const priceMatch = totalText.match(/([\d,]+(?:\.\d{1,2})?)/);
+                    const price = priceMatch
+                      ? Math.round(parseFloat(priceMatch[1].replace(/,/g, "")))
+                      : 0;
+
+                    extracted.push({
+                      item: name,
+                      price,
+                      date,
+                      orderId,
+                      specification: "DavaIndia Order",
+                    });
+                  }
+                } catch {
+                  // Ignore single order fetch failure
+                }
+              }
+              return extracted;
+            }, orderLinks)
+            .catch(() => []);
+
+          for (const r of detailItems) {
+            const key = `${r.orderId || r.date}::${r.item.toLowerCase()}`;
+            if (!globalSeen.has(key)) {
+              globalSeen.add(key);
+              allStructured.push(r);
+            }
+          }
+        }
+      }
+
       const pageData = await page.evaluate((plat: string) => {
         const results: Array<{
           item: string;

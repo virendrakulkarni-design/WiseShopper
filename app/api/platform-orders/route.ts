@@ -401,7 +401,12 @@ function parseGenericOrderText(text: string, platform: OrderPlatform): Extracted
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (/^(subtotal|total|delivery|gst|tax|discount|savings|order|date|invoice|qty|price|mrp|item)/i.test(line)) {
+    if (
+      /^(subtotal|total|delivery|gst|tax|discount|savings|order|date|invoice|qty|price|mrp|item|status|actions|completed|processing|cancelled|pending|on hold|refunded|failed|view|order again|pay|shipping|payment method|billing|actions|for \d+ items?)/i.test(
+        line
+      ) ||
+      /^#\d+\b/.test(line)
+    ) {
       continue;
     }
 

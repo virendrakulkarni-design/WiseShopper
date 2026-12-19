@@ -466,6 +466,23 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
                       >
                         {r.platform.name} ↗
                       </a>
+                      {r.platform.isOwnerPortal && (
+                        <span
+                          style={{
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: "2px 6px",
+                            borderRadius: 999,
+                            background: "rgba(16, 185, 129, 0.14)",
+                            color: "#047857",
+                            border: "1px solid rgba(16, 185, 129, 0.35)",
+                            whiteSpace: "nowrap",
+                          }}
+                          title="Direct brand / manufacturer official portal"
+                        >
+                          Brand Official
+                        </span>
+                      )}
                       <button
                         type="button"
                         className="preview-pill-btn"

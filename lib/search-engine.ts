@@ -3,6 +3,7 @@
 
 import platformsData from "@/data/platforms.json";
 import { getSeedDMartRecords } from "@/data/dmart-seed";
+import { resolveOwnerPortal } from "@/lib/brand-portals";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 // Next.js automatically loads .env.local; no need for dotenv.
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "";
@@ -31,6 +32,9 @@ export interface Platform {
   paymentOffers: PaymentOffer[];
   specialOffer?: string;
   primeDiscount?: number;
+  isOwnerPortal?: boolean;
+  ownerBrand?: string;
+  ownerSearchQuery?: string;
 }
 
 export interface PaymentOffer {
@@ -285,10 +289,18 @@ export async function getAllSearchResults(
       : category;
 
   // Never invent or substitute historical prices as live prices: all portals start unverified until live-scraped or user-pinned.
-  const relevantPlatforms = getCategoryPlatforms(effectiveCategory);
+  const basePlatforms = getCategoryPlatforms(effectiveCategory);
+  const ownerPortal = await resolveOwnerPortal(normalizedQuery);
+  const relevantPlatforms =
+    ownerPortal && !basePlatforms.some((p) => p.id === ownerPortal.id || p.baseUrl === ownerPortal.baseUrl)
+      ? [ownerPortal, ...basePlatforms]
+      : basePlatforms;
   const { form, warning } = detectProductForm(normalizedQuery);
 
   return relevantPlatforms.map((platform) => {
+    const queryForPlatform = platform.isOwnerPortal && platform.ownerSearchQuery
+      ? platform.ownerSearchQuery
+      : normalizedQuery;
     const h1 = deterministicHash(normalizedQuery.toLowerCase() + "::" + platform.id);
     const h2 = deterministicHash(platform.id + "::" + normalizedQuery.toLowerCase());
 
@@ -305,7 +317,7 @@ export async function getAllSearchResults(
 
     return {
       platform,
-      searchUrl: buildSearchUrl(platform, encodeURIComponent(normalizedQuery)),
+      searchUrl: buildSearchUrl(platform, encodeURIComponent(queryForPlatform)),
       estimatedPrice: price,
       estimatedMrp: mrp,
       discount: discountPct,

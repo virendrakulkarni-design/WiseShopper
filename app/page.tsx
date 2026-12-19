@@ -427,6 +427,9 @@ export default function WiseShopper() {
 
     const orderedPlatforms = [...targetItem.results]
       .sort((a, b) => {
+        if (Boolean(a.platform.isOwnerPortal) !== Boolean(b.platform.isOwnerPortal)) {
+          return a.platform.isOwnerPortal ? -1 : 1;
+        }
         if (!isMedicineItem) return 0;
         const ia = MEDICINE_PORTAL_ORDER.indexOf(a.platform.id);
         const ib = MEDICINE_PORTAL_ORDER.indexOf(b.platform.id);
@@ -436,6 +439,9 @@ export default function WiseShopper() {
         id: r.platform.id,
         name: r.platform.name,
         searchUrl: r.searchUrl,
+        isOwnerPortal: r.platform.isOwnerPortal,
+        ownerBrand: r.platform.ownerBrand,
+        ownerSearchQuery: r.platform.ownerSearchQuery,
       }));
 
     autoScrapedIdsRef.current.add(targetItem.id);

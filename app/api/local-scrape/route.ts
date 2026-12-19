@@ -10,6 +10,9 @@ interface ScrapeTarget {
   id: string;
   name: string;
   searchUrl: string;
+  isOwnerPortal?: boolean;
+  ownerBrand?: string;
+  ownerSearchQuery?: string;
 }
 
 export interface ScrapedPlatformResult {
@@ -59,7 +62,12 @@ async function scrapeSingleTab(
 ): Promise<ScrapedPlatformResult> {
   const page = await context.newPage();
   try {
-    await page.goto(target.searchUrl, { waitUntil: "domcontentloaded", timeout: 15000 });
+    try {
+      await page.goto(target.searchUrl, { waitUntil: "domcontentloaded", timeout: 18000 });
+    } catch {
+      // Heavy D2C storefronts may hold domcontentloaded on third-party scripts; continue if body is rendering
+      await page.waitForSelector("body", { timeout: 4000 });
+    }
     if (target.id === "blinkit") {
       const detectBtn = page.getByText("Detect my location", { exact: false }).first();
       if (await detectBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
@@ -68,12 +76,26 @@ async function scrapeSingleTab(
       }
     }
     await page
-      .waitForFunction(() => /₹\s*[1-9]\d*/.test(document.body?.innerText || ""), { timeout: 7500 })
+      .waitForFunction(() => /(?:₹|Rs\.?\s*)[1-9]\d*/i.test(document.body?.innerText || ""), { timeout: 7500 })
       .catch(() => {});
     await page.waitForTimeout(1200);
 
+    const effectiveQuery = (target.ownerSearchQuery || query).trim();
+    const isOwnerPortal = Boolean(target.isOwnerPortal || target.id.startsWith("owner_"));
+    const ownerBrand = target.ownerBrand || "";
+
     const extracted = await page.evaluate(
-      ({ rawQuery, specQuery }: { rawQuery: string; specQuery: string }) => {
+      ({
+        rawQuery,
+        specQuery,
+        isOwner,
+        brandName,
+      }: {
+        rawQuery: string;
+        specQuery: string;
+        isOwner: boolean;
+        brandName: string;
+      }) => {
       const bodyText = (document.body?.innerText || "").slice(0, 20000);
       const lowerBody = bodyText.toLowerCase();
 
@@ -86,7 +108,11 @@ async function scrapeSingleTab(
         return { status: "blocked" as const, reason: "Human check / bot gate" };
       }
 
-      const tokens = rawQuery
+      const brandTokens = isOwner && brandName
+        ? brandName.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 2)
+        : [];
+
+      const allTokens = rawQuery
         .toLowerCase()
         .replace(/(\d+)(gm|g|kg|ml|l|ltr)\b/gi, "$1 $2")
         .split(/[^a-z0-9]+/)
@@ -115,6 +141,10 @@ async function scrapeSingleTab(
               "ltd",
             ].includes(t)
         );
+      const nonBrandTokens = allTokens.filter((t) => !brandTokens.includes(t));
+      const tokens = isOwner && nonBrandTokens.length > 0 ? nonBrandTokens : allTokens;
+
+      const pricePattern = /(?:₹|Rs\.?\s*)[1-9]\d*/i;
 
       // Collect candidate product containers (structured selectors + fallback tight div cards)
       const selectors = [
@@ -123,10 +153,15 @@ async function scrapeSingleTab(
         "a[href*='/prn/']",
         "a[href*='/p/']",
         "a[href*='/dp/']",
+        "a[href*='/products/']",
         "[class*='ProductCard']",
         "[class*='product-card']",
         "[class*='plp-card']",
         "[class*='style__product']",
+        ".card-wrapper",
+        ".grid-view-item",
+        ".product-item",
+        "li.product",
         "li",
         "article",
         "div[role='button']",
@@ -138,7 +173,7 @@ async function scrapeSingleTab(
         document.querySelectorAll<HTMLElement>(sel).forEach((el) => {
           if (seen.has(el)) return;
           const txt = el.innerText || "";
-          if (txt.length >= 15 && txt.length <= 750 && /₹\s*[1-9]\d*/.test(txt)) {
+          if (txt.length >= 15 && txt.length <= 750 && pricePattern.test(txt)) {
             seen.add(el);
             candidates.push(el);
           }
@@ -146,14 +181,14 @@ async function scrapeSingleTab(
         if (candidates.length >= 30) break;
       }
 
-      // Fallback for React/SPA grids (Blinkit, DMart, Zepto) that use plain <div> cards
+      // Fallback for React/SPA grids (Blinkit, DMart, Zepto, Shopify) that use plain <div> cards
       if (candidates.length < 8) {
         document.querySelectorAll<HTMLElement>("div").forEach((el) => {
           if (seen.has(el) || candidates.length >= 60) return;
           const txt = el.innerText || "";
-          if (txt.length >= 18 && txt.length <= 420 && /₹\s*[1-9]\d*/.test(txt) && txt.includes("\n")) {
+          if (txt.length >= 18 && txt.length <= 420 && pricePattern.test(txt) && txt.includes("\n")) {
             // Avoid huge wrapper containers that hold multiple product cards
-            const rupeeCount = (txt.match(/₹\s*[1-9]\d*/g) || []).length;
+            const rupeeCount = (txt.match(/(?:₹|Rs\.?\s*)[1-9]\d*/gi) || []).length;
             if (rupeeCount <= 4) {
               seen.add(el);
               candidates.push(el);
@@ -197,14 +232,28 @@ async function scrapeSingleTab(
           ).length;
           if (specHits === expectedSpecs.length) score += 0.35;
         }
-        const minRequired = Math.max(1, Math.ceil(tokens.length * 0.7));
+        const minRequired = isOwner
+          ? Math.max(1, Math.floor(tokens.length * 0.5))
+          : Math.max(1, Math.ceil(tokens.length * 0.7));
         const hasCoreToken = tokens
-          .slice(0, 2)
+          .slice(0, isOwner ? tokens.length : 2)
           .some((t) => new RegExp(`\\b${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(txt));
         if (hasCoreToken && hits >= minRequired && (score > bestScore || (score === bestScore && txt.length < bestLen))) {
           bestScore = score;
           bestLen = txt.length;
           bestCard = el;
+        }
+      }
+
+      // Single-product-page fallback for D2C owner portals (when search redirects directly to PDP)
+      if (!bestCard && isOwner) {
+        const pdp =
+          document.querySelector<HTMLElement>(".product-single, .product-template, [id*='ProductSection'], main form[action*='/cart']") ||
+          document.querySelector<HTMLElement>("main");
+        if (pdp && pricePattern.test(pdp.innerText || "")) {
+          const pdpText = (pdp.innerText || "").toLowerCase();
+          const anyHit = tokens.some((t) => new RegExp(`\\b${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(pdpText));
+          if (anyHit) bestCard = pdp;
         }
       }
 
@@ -240,8 +289,8 @@ async function scrapeSingleTab(
           if (/delivery|shipping|free above|min order|cashback|\boff\b|^\s*save\b|per\s+(?:count|tab|unit|g|ml)/i.test(line)) continue;
           if (/^\s*(?:off\b|\/|per\b)/i.test(nextLine)) continue;
           // Strip unit price segments like "(₹45/100 g)" or "₹0.63 / 1 g"
-          const cleanedLine = line.replace(/\(?\s*₹\s*[\d,]+(?:\.\d+)?\s*\/\s*[^)\n]+/gi, "");
-          const matches = [...cleanedLine.matchAll(/₹\s*([\d,]+(?:\.\d{1,2})?)/g)];
+          const cleanedLine = line.replace(/\(?\s*(?:₹|Rs\.?\s*)[\d,]+(?:\.\d+)?\s*\/\s*[^)\n]+/gi, "");
+          const matches = [...cleanedLine.matchAll(/(?:₹|Rs\.?\s*)([\d,]+(?:\.\d{1,2})?)/gi)];
           for (const m of matches) {
             const num = Math.round(parseFloat(m[1].replace(/,/g, "")));
             if (num > 0 && num < 200000) validPrices.push(num);
@@ -347,7 +396,7 @@ async function scrapeSingleTab(
         specNote,
       };
     },
-    { rawQuery: query, specQuery: fullSpecQuery || query }
+    { rawQuery: effectiveQuery, specQuery: fullSpecQuery || query, isOwner: isOwnerPortal, brandName: ownerBrand }
   );
 
     return { platformId: target.id, ...extracted };
